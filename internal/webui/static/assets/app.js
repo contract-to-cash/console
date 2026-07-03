@@ -407,8 +407,30 @@ function route() {
   }
 }
 
+async function showWhoami() {
+  if (!meta.features.identity) return;
+  try {
+    const me = await api("/me");
+    if (me.identity) {
+      const label = me.identity.name || me.identity.email || me.identity.user_id;
+      const chip = document.getElementById("whoami");
+      chip.textContent = `👤 ${label}`;
+      chip.hidden = false;
+    }
+  } catch { /* non-fatal: the chip just stays hidden */ }
+}
+
 window.addEventListener("hashchange", route);
 
 api("/meta")
-  .then((m) => { meta = m; route(); })
-  .catch((err) => app.replaceChildren(errorBanner(err)));
+  .then((m) => { meta = m; route(); showWhoami(); })
+  .catch((err) => {
+    const hint = err.status === 401
+      ? "You are not signed in. Sign in through your organization's SSO and reload."
+      : err.status === 403
+        ? "Your account is not allowed to use this console."
+        : "";
+    const nodes = [errorBanner(err)];
+    if (hint) nodes.push(el("p", { class: "muted" }, hint));
+    app.replaceChildren(...nodes);
+  });

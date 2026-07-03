@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/contract-to-cash/console/internal/access"
 	"github.com/contract-to-cash/console/port"
 	"github.com/contract-to-cash/core/domain/invoice"
 	"github.com/contract-to-cash/core/domain/shared"
@@ -35,7 +36,10 @@ type Config struct {
 	Currencies []shared.Currency
 	Clock      shared.Clock
 	Timeline   bool
-	Logger     *slog.Logger
+	// Identity reports whether an IdentityResolver is enforced upstream, so
+	// the UI can show who is logged in.
+	Identity bool
+	Logger   *slog.Logger
 }
 
 // Server handles the JSON API.
@@ -56,6 +60,7 @@ func NewServer(cfg Config) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/meta", s.handleMeta)
+	mux.HandleFunc("GET /api/v1/me", s.handleMe)
 	mux.HandleFunc("GET /api/v1/customers", s.handleCustomerSearch)
 	mux.HandleFunc("GET /api/v1/accounts/{id}", s.handleAccountProfile)
 	mux.HandleFunc("GET /api/v1/accounts/{id}/contracts", s.handleAccountContracts)
@@ -83,9 +88,24 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 			"customers": s.cfg.Customers != nil,
 			"balances":  s.cfg.Balances != nil,
 			"timeline":  s.cfg.Timeline,
+			"identity":  s.cfg.Identity,
 		},
 		"currencies": currencies,
 	})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	identity, ok := access.IdentityFrom(r.Context())
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"identity": nil})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": map[string]any{
+		"user_id": identity.UserID,
+		"name":    identity.Name,
+		"email":   identity.Email,
+		"roles":   identity.Roles,
+	}})
 }
 
 func (s *Server) handleCustomerSearch(w http.ResponseWriter, r *http.Request) {
