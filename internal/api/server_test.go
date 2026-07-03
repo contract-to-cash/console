@@ -157,13 +157,22 @@ func items(t *testing.T, body map[string]any) []any {
 	return list
 }
 
+func asMap(t *testing.T, v any) map[string]any {
+	t.Helper()
+	m, ok := v.(map[string]any)
+	if !ok {
+		t.Fatalf("expected JSON object, got %T: %v", v, v)
+	}
+	return m
+}
+
 func TestMeta(t *testing.T) {
 	f := newFixture(t, false)
 	code, body := get(t, f.handler, "/api/v1/meta")
 	if code != http.StatusOK {
 		t.Fatalf("status = %d", code)
 	}
-	features := body["features"].(map[string]any)
+	features := asMap(t, body["features"])
 	if features["customers"] != false || features["timeline"] != true || features["balances"] != true {
 		t.Errorf("unexpected features: %v", features)
 	}
@@ -179,11 +188,11 @@ func TestAccountContracts(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("expected 1 contract, got %d", len(list))
 	}
-	c := list[0].(map[string]any)
+	c := asMap(t, list[0])
 	if c["id"] != f.contractID.String() || c["status"] != "active" {
 		t.Errorf("unexpected contract: %v", c)
 	}
-	price := c["price"].(map[string]any)
+	price := asMap(t, c["price"])
 	if price["amount"] != "1000" || price["currency"] != "JPY" {
 		t.Errorf("unexpected price: %v", price)
 	}
@@ -195,7 +204,8 @@ func TestContractDetailAndTimeline(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("detail status = %d: %v", code, body)
 	}
-	if body["id"] != f.contractID.String() || body["version"].(float64) < 1 {
+	version, _ := body["version"].(float64)
+	if body["id"] != f.contractID.String() || version < 1 {
 		t.Errorf("unexpected detail: %v", body)
 	}
 
@@ -207,7 +217,7 @@ func TestContractDetailAndTimeline(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("expected 2 timeline entries, got %d", len(list))
 	}
-	first := list[0].(map[string]any)
+	first := asMap(t, list[0])
 	if first["event_type"] != "contract.created" || first["user_id"] != "tester" {
 		t.Errorf("unexpected timeline entry: %v", first)
 	}
@@ -219,11 +229,11 @@ func TestInvoiceDetailMoneyBreakdown(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d: %v", code, body)
 	}
-	total := body["total"].(map[string]any)
+	total := asMap(t, body["total"])
 	if total["amount"] != "990" {
 		t.Errorf("total = %v, want 990", total)
 	}
-	subtotal := body["subtotal"].(map[string]any)
+	subtotal := asMap(t, body["subtotal"])
 	if subtotal["amount"] != "1000" {
 		t.Errorf("subtotal = %v, want 1000", subtotal)
 	}
@@ -242,7 +252,7 @@ func TestInvoicePayments(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("expected 1 payment, got %d", len(list))
 	}
-	p := list[0].(map[string]any)
+	p := asMap(t, list[0])
 	if p["method"] != "credit_card" && p["method"] != string(payment.PaymentMethodCreditCard) {
 		t.Errorf("unexpected method: %v", p["method"])
 	}
@@ -254,7 +264,7 @@ func TestNotFoundMapsTo404(t *testing.T) {
 	if code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404: %v", code, body)
 	}
-	errObj := body["error"].(map[string]any)
+	errObj := asMap(t, body["error"])
 	if errObj["code"] != "not_found" {
 		t.Errorf("error code = %v, want not_found", errObj["code"])
 	}
@@ -278,7 +288,7 @@ func TestCustomerSearchWithDirectory(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("expected 1 customer, got %d", len(list))
 	}
-	c := list[0].(map[string]any)
+	c := asMap(t, list[0])
 	if c["name"] != "Alice Example" || c["account_id"] != f.accountID.String() {
 		t.Errorf("unexpected customer: %v", c)
 	}
@@ -290,7 +300,7 @@ func TestAccountProfileWithDirectory(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("status = %d: %v", code, body)
 	}
-	customer := body["customer"].(map[string]any)
+	customer := asMap(t, body["customer"])
 	if customer["email"] != "alice@example.com" {
 		t.Errorf("unexpected customer: %v", customer)
 	}
@@ -320,7 +330,7 @@ func TestAccountBalances(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("expected 1 currency summary, got %d", len(list))
 	}
-	b := list[0].(map[string]any)
+	b := asMap(t, list[0])
 	if b["currency"] != "JPY" {
 		t.Errorf("unexpected balance summary: %v", b)
 	}
