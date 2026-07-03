@@ -47,8 +47,25 @@ mux.Handle("/admin/", http.StripPrefix("/admin", h))
 - **No Node.js required.** The web UI is a dependency-free static SPA served
   via `go:embed`.
 
-⚠️ The console performs **no authentication**. Never mount it on a publicly
-reachable path without wrapping it in your own auth middleware.
+## Access control & audit
+
+The console does not authenticate operators itself — your SSO/OIDC layer
+does — but it enforces access once identity is handed over:
+
+```go
+h, err := console.New(console.Deps{
+    // ...repositories...
+    Identity:  myResolver,                       // required for any protection: 401 without an operator
+    Authorize: requireRole("billing-support"),   // optional: restrict which operators get in (403)
+    Audit:     console.NewSlogAuditLog(logger),  // fail-closed access log: who viewed what
+})
+```
+
+⚠️ Without `Deps.Identity` the handler is **completely unprotected** —
+never expose it that way. See
+[docs/guides/authentication.md](docs/guides/authentication.md) for wiring
+OneLogin / Google / any OIDC provider (oauth2-proxy, IAP, ALB or in-app
+go-oidc), authorizer examples and audit-log persistence.
 
 See `docs/plans/2026-07-03-customer-management-console.md` in the core
 repository for the full design plan.

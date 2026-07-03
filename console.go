@@ -9,8 +9,12 @@
 //	})
 //	mux.Handle("/admin/", http.StripPrefix("/admin", h))
 //
-// The console performs no authentication or tenant filtering: wrap the
-// handler in your own middleware before exposing it anywhere.
+// The console never authenticates operators itself — your SSO/OIDC layer
+// does — but it enforces access once identity is handed to it: set
+// Deps.Identity (required identity resolution, 401 otherwise), Deps.Authorize
+// (operator allowlisting, 403 otherwise) and Deps.Audit (fail-closed access
+// recording). Without Deps.Identity the handler is completely unprotected;
+// never expose it that way. See docs/guides/authentication.md.
 package console
 
 import (
@@ -18,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/contract-to-cash/console/internal/access"
 	"github.com/contract-to-cash/console/internal/api"
 	"github.com/contract-to-cash/console/internal/readmodel"
 	"github.com/contract-to-cash/console/internal/webui"
@@ -51,6 +56,22 @@ type Deps struct {
 	// back to direct account-ID navigation.
 	Customers port.CustomerDirectory
 
+	// Identity, when set, requires every request (UI and API alike) to
+	// resolve to an operator identity; unresolved requests get 401. The host
+	// implements the resolver against its own authentication layer (SSO
+	// session, OIDC-proxy headers, ...) — see docs/guides/authentication.md.
+	Identity port.IdentityResolver
+
+	// Authorize further restricts which resolved operators may use the
+	// console (allowlist, role check, ...). Denied requests get 403.
+	// Requires Identity.
+	Authorize port.Authorizer
+
+	// Audit records every data-serving API access (who viewed which
+	// account/contract/invoice). Fail-closed: if a write fails the request
+	// is rejected. NewSlogAuditLog provides a structured-log implementation.
+	Audit port.AuditLog
+
 	// Currencies drives the balance view (core balance queries are
 	// per-currency). Defaults to JPY, USD and EUR.
 	Currencies []shared.Currency
@@ -80,6 +101,9 @@ type ReaderOverrides struct {
 func New(deps Deps) (http.Handler, error) {
 	if deps.Clock == nil {
 		deps.Clock = shared.SystemClock{}
+	}
+	if deps.Authorize != nil && deps.Identity == nil {
+		return nil, fmt.Errorf("console: Deps.Authorize requires Deps.Identity (an authorizer cannot act on an unknown operator)")
 	}
 	if len(deps.Currencies) == 0 {
 		deps.Currencies = []shared.Currency{shared.CurrencyJPY, shared.CurrencyUSD, shared.CurrencyEUR}
@@ -126,11 +150,19 @@ func New(deps Deps) (http.Handler, error) {
 		Currencies: deps.Currencies,
 		Clock:      deps.Clock,
 		Timeline:   deps.EventStore != nil || deps.Readers.Contracts != nil,
+		Identity:   deps.Identity != nil,
 		Logger:     deps.Logger,
 	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", server.Handler())
 	mux.Handle("/", webui.Handler())
-	return mux, nil
+
+	return access.Middleware(access.Options{
+		Resolver:   deps.Identity,
+		Authorizer: deps.Authorize,
+		Audit:      deps.Audit,
+		Clock:      deps.Clock,
+		Logger:     deps.Logger,
+	}, mux), nil
 }

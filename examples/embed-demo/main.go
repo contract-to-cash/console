@@ -8,8 +8,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"math/big"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/contract-to-cash/console"
@@ -23,6 +25,20 @@ import (
 	"github.com/contract-to-cash/core/eventstore"
 	"github.com/contract-to-cash/core/infrastructure/inmemory"
 )
+
+// envResolver is a stand-in for a real IdentityResolver: it trusts the
+// DEMO_USER env var (default "demo-admin@example.com"). In production the
+// resolver reads your SSO session or the headers set by an OIDC proxy — see
+// docs/guides/authentication.md.
+type envResolver struct{}
+
+func (envResolver) Resolve(*http.Request) (*port.Identity, error) {
+	user := os.Getenv("DEMO_USER")
+	if user == "" {
+		user = "demo-admin@example.com"
+	}
+	return &port.Identity{UserID: user, Name: user, Email: user}, nil
+}
 
 // sliceDirectory is a minimal port.CustomerDirectory over a fixed slice —
 // in a real service this would query your user database.
@@ -76,7 +92,9 @@ func main() {
 		{AccountID: bob, Name: "Bob Suzuki", Email: "bob@example.com"},
 	}}
 
-	// The console-specific part: two lines of wiring.
+	// The console-specific part of the wiring. Identity + Audit make every
+	// request attributable: watch stdout for "console.audit" lines as you
+	// browse.
 	h, err := console.New(console.Deps{
 		Contracts:  contractRepo,
 		Invoices:   invoiceRepo,
@@ -84,6 +102,8 @@ func main() {
 		Balances:   balanceRepo,
 		EventStore: store,
 		Customers:  directory,
+		Identity:   envResolver{},
+		Audit:      console.NewSlogAuditLog(slog.Default()),
 		Currencies: []shared.Currency{shared.CurrencyJPY},
 		Clock:      clock,
 	})
