@@ -1,0 +1,27 @@
+version: "2"
+
+linters:
+  enable:
+    - bodyclose
+    - copyloopvar
+    - exhaustive
+    - misspell
+    - nolintlint
+  settings:
+    errcheck:
+      check-type-assertions: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    govet:
+      enable:
+        - shadow
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: lax
+    rules:
+      - linters: [govet]
+        text: 'shadow: declaration of "err" shadows declaration at'
+      - path: examples/
+        linters: [errcheck, bodyclose]
