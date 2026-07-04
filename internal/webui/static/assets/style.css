@@ -143,3 +143,15 @@ button:disabled { opacity: 0.5; cursor: default; }
   margin-bottom: 1rem;
 }
 .load-more { margin: 0.75rem 0; }
+
+.action-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.action-row input, .action-row select {
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.action-row input { flex: 1; min-width: 10rem; }
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }

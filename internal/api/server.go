@@ -39,6 +39,9 @@ type Config struct {
 	// Identity reports whether an IdentityResolver is enforced upstream, so
 	// the UI can show who is logged in.
 	Identity bool
+	// Commands holds the host-provided write ports; nil members disable the
+	// corresponding operations (endpoints answer 501, UI hides the buttons).
+	Commands port.Commands
 	Logger   *slog.Logger
 }
 
@@ -75,6 +78,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/invoices/{id}/payments", s.handleInvoicePayments)
 	mux.HandleFunc("GET /api/v1/views/renewals", s.handleRenewalsView)
 	mux.HandleFunc("GET /api/v1/views/trials-ending", s.handleTrialsEndingView)
+	s.registerCommandRoutes(mux)
 	return mux
 }
 
@@ -89,6 +93,11 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 			"balances":  s.cfg.Balances != nil,
 			"timeline":  s.cfg.Timeline,
 			"identity":  s.cfg.Identity,
+		},
+		"commands": map[string]bool{
+			"contracts": s.cfg.Commands.Contracts != nil,
+			"invoices":  s.cfg.Commands.Invoices != nil,
+			"balances":  s.cfg.Commands.Balances != nil,
 		},
 		"currencies": currencies,
 	})

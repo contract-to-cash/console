@@ -32,11 +32,17 @@ mux.Handle("/admin/", http.StripPrefix("/admin", h))
 - **Invoice detail** — amount breakdown (subtotal / discount / tax / credit),
   payment history
 - **Operational views** — overdue invoices, invoices by status
+- **Write operations (opt-in)** — suspend/resume/cancel contracts,
+  finalize/void invoices, grant credit — but only through command ports the
+  host implements (see below)
 
 ## Design
 
-- **Read-only.** The console never writes through core. Write operations are
-  planned as opt-in command ports delegated to the host (Phase 3).
+- **Read-only by default.** The console never mutates core state itself.
+  Write operations exist only as opt-in command ports (`Deps.Commands`)
+  implemented by the host, so your plugin hooks, transactions and business
+  rules stay in the loop. The UI only shows actions whose port you provided,
+  and every operation requires an attributable operator (`Deps.Identity`).
 - **BYO customer directory.** Core has no customer entity; you bring your own
   via the small `port.CustomerDirectory` interface. Without it, the UI still
   works with direct AccountID input.
@@ -57,9 +63,17 @@ h, err := console.New(console.Deps{
     // ...repositories...
     Identity:  myResolver,                       // required for any protection: 401 without an operator
     Authorize: requireRole("billing-support"),   // optional: restrict which operators get in (403)
-    Audit:     console.NewSlogAuditLog(logger),  // fail-closed access log: who viewed what
+    Audit:     console.NewSlogAuditLog(logger),  // fail-closed access log: who viewed/did what
+    Commands: port.Commands{                     // optional: enable write operations
+        Contracts: myContractCommands,           // your application service, not core directly
+    },
 })
 ```
+
+Command executions are audited like reads (`suspend_contract`,
+`void_invoice`, `grant_credit`, ...) and the operator identity should flow
+into core's `EventMetadata.UserID`, so the event-sourced history names the
+person who clicked the button.
 
 ⚠️ Without `Deps.Identity` the handler is **completely unprotected** —
 never expose it that way. See

@@ -26,6 +26,7 @@ var fixedNow = time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
 
 type fixture struct {
 	handler    http.Handler
+	cfg        Config
 	accountID  shared.AccountID
 	contractID shared.ContractID
 	invoiceID  shared.InvoiceID
@@ -128,10 +129,24 @@ func newFixture(t *testing.T, withDirectory bool) fixture {
 
 	return fixture{
 		handler:    NewServer(cfg).Handler(),
+		cfg:        cfg,
 		accountID:  accountID,
 		contractID: agg.ContractID(),
 		invoiceID:  inv.ID(),
 	}
+}
+
+// withCommands rebuilds the fixture's handler with all three command ports
+// wired to the given implementation.
+func (f fixture) withCommands(t *testing.T, cmds interface {
+	port.ContractCommands
+	port.InvoiceCommands
+	port.BalanceCommands
+}) fixture {
+	t.Helper()
+	f.cfg.Commands = port.Commands{Contracts: cmds, Invoices: cmds, Balances: cmds}
+	f.handler = NewServer(f.cfg).Handler()
+	return f
 }
 
 func get(t *testing.T, h http.Handler, path string) (int, map[string]any) {

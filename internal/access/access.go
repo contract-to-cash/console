@@ -138,6 +138,8 @@ func actionForPath(path string) (action, resourceType, resourceID string) {
 				return "list_account_payments", "account", id
 			case "balances":
 				return "view_account_balances", "account", id
+			case "credits":
+				return "grant_credit", "account", id
 			}
 		}
 	case "contracts":
@@ -151,6 +153,12 @@ func actionForPath(path string) (action, resourceType, resourceID string) {
 				return "view_contract_timeline", "contract", id
 			case "invoices":
 				return "list_contract_invoices", "contract", id
+			case "suspend":
+				return "suspend_contract", "contract", id
+			case "resume":
+				return "resume_contract", "contract", id
+			case "cancel":
+				return "cancel_contract", "contract", id
 			}
 		}
 	case "invoices":
@@ -161,8 +169,13 @@ func actionForPath(path string) (action, resourceType, resourceID string) {
 		if len(segments) == 2 {
 			return "view_invoice", "invoice", id
 		}
-		if segments[2] == "payments" {
+		switch segments[2] {
+		case "payments":
 			return "list_invoice_payments", "invoice", id
+		case "finalize":
+			return "finalize_invoice", "invoice", id
+		case "void":
+			return "void_invoice", "invoice", id
 		}
 	case "views":
 		if len(segments) >= 2 {
