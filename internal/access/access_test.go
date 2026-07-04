@@ -258,6 +258,12 @@ func TestActionForPath(t *testing.T) {
 		{"/api/v1/invoices/i1/payments", "list_invoice_payments", "invoice", "i1"},
 		{"/api/v1/views/renewals", "view_renewals", "contract", ""},
 		{"/api/v1/views/trials-ending", "view_trials_ending", "contract", ""},
+		{"/api/v1/contracts/c1/suspend", "suspend_contract", "contract", "c1"},
+		{"/api/v1/contracts/c1/resume", "resume_contract", "contract", "c1"},
+		{"/api/v1/contracts/c1/cancel", "cancel_contract", "contract", "c1"},
+		{"/api/v1/invoices/i1/finalize", "finalize_invoice", "invoice", "i1"},
+		{"/api/v1/invoices/i1/void", "void_invoice", "invoice", "i1"},
+		{"/api/v1/accounts/a1/credits", "grant_credit", "account", "a1"},
 		{"/api/v1/something-new", "api_request", "", ""},
 	}
 	for _, tt := range tests {

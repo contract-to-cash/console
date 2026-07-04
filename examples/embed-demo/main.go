@@ -72,6 +72,97 @@ func yen(n int64) shared.Money {
 	return shared.NewMoney(big.NewRat(n, 1), shared.CurrencyJPY)
 }
 
+// demoCommands is a reference host implementation of the console command
+// ports. A real service would run these inside its own application services
+// (transactions, plugin-hook firing, business checks); the essentials shown
+// here are: load → state transition with the operator in the event metadata
+// → save.
+type demoCommands struct {
+	contracts *inmemory.InMemoryContractRepository
+	invoices  *inmemory.InMemoryInvoiceRepository
+	balances  *inmemory.InMemoryBalanceRepository
+	clock     shared.Clock
+}
+
+func (d *demoCommands) metaFor(operator port.Identity) eventstore.EventMetadata {
+	return eventstore.EventMetadata{UserID: operator.UserID}
+}
+
+func (d *demoCommands) Suspend(ctx context.Context, operator port.Identity, id shared.ContractID, in port.SuspendContractInput) error {
+	agg, err := d.contracts.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	behavior := in.BillingBehavior
+	if behavior == "" {
+		behavior = contract.SuspensionBillingSkip
+	}
+	if err := agg.Suspend(contract.SuspensionConfiguration{
+		SuspendedAt:     d.clock.Now(),
+		ResumeDate:      in.ResumeDate,
+		BillingBehavior: behavior,
+		ExtendContract:  in.ExtendContract,
+		Reason:          in.Reason,
+	}, d.metaFor(operator)); err != nil {
+		return err
+	}
+	// A real host fires registry.GetOnContractSuspendHooks() here.
+	return d.contracts.Save(ctx, agg)
+}
+
+func (d *demoCommands) Resume(ctx context.Context, operator port.Identity, id shared.ContractID) error {
+	agg, err := d.contracts.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := agg.Resume(d.metaFor(operator)); err != nil {
+		return err
+	}
+	return d.contracts.Save(ctx, agg)
+}
+
+func (d *demoCommands) Cancel(ctx context.Context, operator port.Identity, id shared.ContractID, reason string) error {
+	agg, err := d.contracts.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := agg.Cancel(reason, d.metaFor(operator)); err != nil {
+		return err
+	}
+	return d.contracts.Save(ctx, agg)
+}
+
+func (d *demoCommands) Finalize(ctx context.Context, _ port.Identity, id shared.InvoiceID) error {
+	inv, err := d.invoices.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := inv.Finalize(); err != nil {
+		return err
+	}
+	return d.invoices.Save(ctx, inv)
+}
+
+func (d *demoCommands) Void(ctx context.Context, _ port.Identity, id shared.InvoiceID, reason string) error {
+	inv, err := d.invoices.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := inv.VoidWithReason(reason); err != nil {
+		return err
+	}
+	return d.invoices.Save(ctx, inv)
+}
+
+func (d *demoCommands) GrantCredit(ctx context.Context, _ port.Identity, id shared.AccountID, in port.GrantCreditInput) error {
+	entry := balance.NewBalanceEntry(id, in.Amount, balance.BalanceReasonManualAdjustment, d.clock.Now())
+	entry.SetSourceType(balance.BalanceSourceTypeManual)
+	if in.ExpiresAt != nil {
+		entry.SetExpiresAt(in.ExpiresAt)
+	}
+	return d.balances.Save(ctx, entry)
+}
+
 func main() {
 	ctx := context.Background()
 	clock := shared.SystemClock{}
@@ -94,7 +185,9 @@ func main() {
 
 	// The console-specific part of the wiring. Identity + Audit make every
 	// request attributable: watch stdout for "console.audit" lines as you
-	// browse.
+	// browse. Commands are the host's own application logic — the console
+	// never touches core aggregates itself.
+	cmds := &demoCommands{contracts: contractRepo, invoices: invoiceRepo, balances: balanceRepo, clock: clock}
 	h, err := console.New(console.Deps{
 		Contracts:  contractRepo,
 		Invoices:   invoiceRepo,
@@ -104,6 +197,7 @@ func main() {
 		Customers:  directory,
 		Identity:   envResolver{},
 		Audit:      console.NewSlogAuditLog(slog.Default()),
+		Commands:   port.Commands{Contracts: cmds, Invoices: cmds, Balances: cmds},
 		Currencies: []shared.Currency{shared.CurrencyJPY},
 		Clock:      clock,
 	})

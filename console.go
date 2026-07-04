@@ -72,6 +72,13 @@ type Deps struct {
 	// is rejected. NewSlogAuditLog provides a structured-log implementation.
 	Audit port.AuditLog
 
+	// Commands enables write operations (suspend/resume/cancel contracts,
+	// finalize/void invoices, grant credit). Each port is opt-in and
+	// implemented by the HOST — the console never mutates core state
+	// directly, so your hooks, transactions and business rules stay in the
+	// loop. Requires Identity: every operation must be attributable.
+	Commands port.Commands
+
 	// Currencies drives the balance view (core balance queries are
 	// per-currency). Defaults to JPY, USD and EUR.
 	Currencies []shared.Currency
@@ -104,6 +111,9 @@ func New(deps Deps) (http.Handler, error) {
 	}
 	if deps.Authorize != nil && deps.Identity == nil {
 		return nil, fmt.Errorf("console: Deps.Authorize requires Deps.Identity (an authorizer cannot act on an unknown operator)")
+	}
+	if !deps.Commands.Empty() && deps.Identity == nil {
+		return nil, fmt.Errorf("console: Deps.Commands requires Deps.Identity (write operations must be attributable to an operator)")
 	}
 	if len(deps.Currencies) == 0 {
 		deps.Currencies = []shared.Currency{shared.CurrencyJPY, shared.CurrencyUSD, shared.CurrencyEUR}
@@ -151,6 +161,7 @@ func New(deps Deps) (http.Handler, error) {
 		Clock:      deps.Clock,
 		Timeline:   deps.EventStore != nil || deps.Readers.Contracts != nil,
 		Identity:   deps.Identity != nil,
+		Commands:   deps.Commands,
 		Logger:     deps.Logger,
 	})
 

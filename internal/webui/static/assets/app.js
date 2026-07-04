@@ -5,12 +5,15 @@
 "use strict";
 
 const app = document.getElementById("app");
-let meta = { features: {}, currencies: [] };
+let meta = { features: {}, commands: {}, currencies: [] };
 
 /* ---------- helpers ---------- */
 
-async function api(path) {
-  const res = await fetch("api/v1" + path);
+async function api(path, postBody) {
+  const opts = postBody !== undefined
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(postBody) }
+    : undefined;
+  const res = await fetch("api/v1" + path, opts);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message = body.error ? body.error.message : res.statusText;
@@ -125,6 +128,64 @@ function kv(pairs) {
     dl.append(el("dt", {}, k), el("dd", {}, v == null || v === "" ? "—" : v));
   }
   return dl;
+}
+
+/* Command card: buttons for host-enabled write operations. Each action may
+ * require a reason; destructive ones ask for confirmation. On success the
+ * current view is re-rendered. */
+function commandCard(actions) {
+  const status = el("div");
+  const needsReason = actions.some((a) => a.needsReason);
+  const reason = el("input", { type: "text", placeholder: "Reason" });
+
+  const buttons = actions.map((a) => el("button", {
+    class: a.danger ? "danger" : "secondary",
+    onclick: async () => {
+      const reasonText = reason.value.trim();
+      if (a.needsReason && !reasonText) {
+        status.replaceChildren(errorBanner(new Error(`"${a.label}" requires a reason.`)));
+        return;
+      }
+      if (a.confirm && !window.confirm(a.confirm)) return;
+      status.replaceChildren();
+      try {
+        await api(a.path, a.body ? a.body(reasonText) : {});
+        route(); // reload the current view to show the new state
+      } catch (err) {
+        status.replaceChildren(errorBanner(err));
+      }
+    },
+  }, a.label));
+
+  const row = el("div", { class: "action-row" });
+  if (needsReason) row.append(reason);
+  row.append(...buttons);
+  return el("div", { class: "card" }, status, row);
+}
+
+/* Grant-credit form for the account view (shown when the host provided
+ * balance commands). */
+function grantCreditForm(accountID) {
+  const status = el("div");
+  const amount = el("input", { type: "text", inputmode: "decimal", placeholder: "Amount" });
+  const currency = el("select", {},
+    (meta.currencies.length ? meta.currencies : ["JPY"]).map((c) => el("option", { value: c }, c)));
+  const description = el("input", { type: "text", placeholder: "Description (e.g. goodwill)" });
+  const submit = el("button", { class: "secondary", onclick: async () => {
+    status.replaceChildren();
+    try {
+      await api(`/accounts/${encodeURIComponent(accountID)}/credits`, {
+        amount: amount.value.trim(),
+        currency: currency.value,
+        description: description.value.trim(),
+      });
+      route();
+    } catch (err) {
+      status.replaceChildren(errorBanner(err));
+    }
+  } }, "Grant credit");
+  return el("div", { class: "card" }, status,
+    el("div", { class: "action-row" }, amount, currency, description, submit));
 }
 
 /* ---------- row renderers ---------- */
@@ -262,7 +323,11 @@ async function viewAccount(id) {
         balances.replaceChildren(el("p", { class: "muted" }, "No credit balance"));
       }
     }).catch((err) => balances.replaceChildren(errorBanner(err)));
-    nodes.push(section("Credit balance", balances));
+    const balanceSection = el("div", {}, balances);
+    if (meta.commands && meta.commands.balances) {
+      balanceSection.append(grantCreditForm(id));
+    }
+    nodes.push(section("Credit balance", balanceSection));
   }
 
   app.replaceChildren(...nodes);
@@ -315,6 +380,25 @@ async function viewContract(id) {
     nodes.splice(2, 0, section("Timeline", list));
   }
 
+  // Actions go right under the detail card, above the timeline.
+  if (meta.commands && meta.commands.contracts) {
+    const base = `/contracts/${encodeURIComponent(id)}`;
+    const actions = [];
+    if (["active", "past_due"].includes(d.status)) {
+      actions.push({ label: "Suspend", needsReason: true,
+        path: base + "/suspend", body: (reason) => ({ reason }) });
+    }
+    if (d.status === "suspended") {
+      actions.push({ label: "Resume", path: base + "/resume" });
+    }
+    if (!["cancelled", "expired"].includes(d.status)) {
+      actions.push({ label: "Cancel contract", danger: true, needsReason: true,
+        confirm: "Cancel this contract? This cannot be undone.",
+        path: base + "/cancel", body: (reason) => ({ reason }) });
+    }
+    if (actions.length) nodes.splice(2, 0, section("Actions", commandCard(actions)));
+  }
+
   app.replaceChildren(...nodes);
 }
 
@@ -350,6 +434,21 @@ async function viewInvoice(id) {
   ]));
 
   const nodes = [el("h1", {}, "Invoice ", el("span", { class: "mono" }, d.id)), breakdown];
+
+  if (meta.commands && meta.commands.invoices) {
+    const base = `/invoices/${encodeURIComponent(id)}`;
+    const actions = [];
+    if (d.status === "draft") {
+      actions.push({ label: "Finalize", path: base + "/finalize",
+        confirm: "Finalize this invoice? It becomes immutable." });
+    }
+    if (!["voided", "paid", "refunded"].includes(d.status)) {
+      actions.push({ label: "Void invoice", danger: true, needsReason: true,
+        confirm: "Void this invoice?",
+        path: base + "/void", body: (reason) => ({ reason }) });
+    }
+    if (actions.length) nodes.push(section("Actions", commandCard(actions)));
+  }
 
   if (d.line_items && d.line_items.length) {
     nodes.push(section("Line items", table(["Description", "Qty", "Unit price", "Amount"],
