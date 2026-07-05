@@ -158,11 +158,16 @@ func New(deps Deps) (http.Handler, error) {
 	mux.Handle("/api/v1/", server.Handler())
 	mux.Handle("/", webui.Handler())
 
-	return access.Middleware(access.Options{
+	guarded := access.Middleware(access.Options{
 		Resolver:   deps.Identity,
 		Authorizer: deps.Authorize,
 		Audit:      deps.Audit,
 		Clock:      deps.Clock,
 		Logger:     deps.Logger,
-	}, mux), nil
+	}, mux)
+
+	// SecurityHeaders sits outermost so every response — including 401/403
+	// from the access middleware and the UI shell — carries the baseline
+	// security headers (CSP, nosniff, frame denial).
+	return access.SecurityHeaders(guarded), nil
 }

@@ -26,6 +26,14 @@ const MaxPageLimit = 200
 
 // PageRequest is a cursor-based pagination request. Cursor is opaque: pass
 // back the NextCursor of the previous page, or empty for the first page.
+//
+// A cursor that no longer resolves — for example the item it pointed at was
+// removed between requests — yields an empty page (empty Items, empty
+// NextCursor) rather than restarting from the first page. This keeps clients
+// from silently re-seeing earlier rows; a reader treating a page with no
+// NextCursor as the end will simply stop. Implementations of the *Reader
+// interfaces are expected to follow this convention (the default
+// internal/readmodel readers do).
 type PageRequest struct {
 	Cursor string
 	Limit  int

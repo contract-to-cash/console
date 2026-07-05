@@ -355,6 +355,23 @@ func TestInvoicesByStatus(t *testing.T) {
 	if code != http.StatusBadRequest {
 		t.Fatalf("missing status should be 400, got %d: %v", code, body)
 	}
+
+	// An unknown/typo status is a 400, not a 200 with an empty list.
+	code, body = get(t, f.handler, "/api/v1/invoices?status=drafttt")
+	if code != http.StatusBadRequest {
+		t.Fatalf("unknown status should be 400, got %d: %v", code, body)
+	}
+
+	// Every core invoice status is accepted (200).
+	for _, s := range []string{
+		"draft", "finalized", "issued", "paid",
+		"partial_paid", "overdue", "voided", "refunded",
+	} {
+		code, body = get(t, f.handler, "/api/v1/invoices?status="+s)
+		if code != http.StatusOK {
+			t.Fatalf("status=%s should be 200, got %d: %v", s, code, body)
+		}
+	}
 }
 
 func TestViewsRenewals(t *testing.T) {
