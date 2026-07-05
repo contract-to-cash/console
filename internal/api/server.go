@@ -24,6 +24,27 @@ const statusOverdue = "overdue"
 // request does not pass an explicit bound.
 const defaultTrialHorizon = 14 * 24 * time.Hour
 
+// isKnownInvoiceStatus reports whether s is a status the core invoice model
+// defines. The ?status= endpoint uses it to reject typos with 400 instead of
+// forwarding an unknown value to the repository (which yields 200 + an empty
+// list). The switch has no default on purpose: if core adds a new invoice
+// status the exhaustive linter flags this function, so the console's accepted
+// set cannot silently drift away from core's.
+func isKnownInvoiceStatus(s invoice.InvoiceStatus) bool {
+	switch s {
+	case invoice.InvoiceStatusDraft,
+		invoice.InvoiceStatusFinalized,
+		invoice.InvoiceStatusIssued,
+		invoice.InvoiceStatusPaid,
+		invoice.InvoiceStatusPartialPaid,
+		invoice.InvoiceStatusOverdue,
+		invoice.InvoiceStatusVoided,
+		invoice.InvoiceStatusRefunded:
+		return true
+	}
+	return false
+}
+
 // Config wires the readers the server exposes. Contracts, Invoices and
 // Payments are required; the rest are optional capabilities surfaced via
 // /api/v1/meta so the UI can hide what is not available.
@@ -216,6 +237,13 @@ func (s *Server) handleInvoicesByStatus(w http.ResponseWriter, r *http.Request) 
 	status := r.URL.Query().Get("status")
 	if status == "" {
 		writeError(w, http.StatusBadRequest, "missing_status", "the status query parameter is required")
+		return
+	}
+	if !isKnownInvoiceStatus(invoice.InvoiceStatus(status)) {
+		// Reject typos with 400 rather than passing an unknown value to the
+		// repository, which would silently return 200 + an empty list.
+		writeError(w, http.StatusBadRequest, "invalid_status",
+			"unknown invoice status: "+status)
 		return
 	}
 	var page port.Page[port.InvoiceSummary]

@@ -248,6 +248,32 @@ the original client IP, have your `IdentityResolver` (or a wrapper handler)
 read your proxy's `X-Forwarded-For` — the console deliberately does not
 trust that header on its own.
 
+### PII and retention
+
+Audit entries are personal data. Every entry carries the operator's
+`user_id` and `email`, their IP address and user agent, and the **raw request
+query string** (`AuditEntry.Query`) — which for customer search
+(`/api/v1/customers?q=…`) contains whatever the operator typed to find a
+customer, often a customer name or email. `NewSlogAuditLog` writes all of
+this, including `user_email` and `query`, on every record. Treat the audit
+log as a sensitive store:
+
+- **Store it somewhere access-controlled**, separate from application logs if
+  those have a wider audience. It records who looked at whose billing data,
+  which is exactly the trail an attacker or a curious insider would want.
+- **Set a retention period** and delete or anonymize older entries. The
+  console never expires audit data — retention is entirely the host's
+  responsibility. Pick a window that satisfies your compliance obligations
+  (SOC 2, ISO 27001, local privacy law) without hoarding PII indefinitely,
+  and enforce it in your store (e.g. a TTL index or a scheduled purge).
+- **Mind data-subject requests.** Because operator email and free-text
+  queries are recorded, an access/erasure request may reach into this log.
+  Know how to query and redact it before you need to.
+- If your policy is stricter, implement `port.AuditLog` yourself and drop or
+  hash the fields you do not want to persist (e.g. store a redacted `Query`)
+  — the fail-closed contract only requires that `Record` succeed, not that it
+  keep every field verbatim.
+
 ## Checklist before going live
 
 - [ ] `Deps.Identity` is set (the console 401s without an operator; `New`
