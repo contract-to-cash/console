@@ -17,6 +17,9 @@ h, err := console.New(console.Deps{
     EventStore: eventStore,          // optional: enables the contract timeline
     Customers:  myCustomerDirectory, // optional: enables name/email search
     Clock:      clock,
+
+    Identity:   myResolver,          // wire access control (see below) — New
+                                     // is secure-by-default and errors without it
 })
 mux.Handle("/admin/", http.StripPrefix("/admin", h))
 ```
@@ -57,15 +60,30 @@ h, err := console.New(console.Deps{
     // ...repositories...
     Identity:  myResolver,                       // required for any protection: 401 without an operator
     Authorize: requireRole("billing-support"),   // optional: restrict which operators get in (403)
-    Audit:     console.NewSlogAuditLog(logger),  // fail-closed access log: who viewed what
+    Audit:     console.NewSlogAuditLog(logger),  // access log: who viewed what (and who was rejected)
 })
 ```
 
-⚠️ Without `Deps.Identity` the handler is **completely unprotected** —
-never expose it that way. See
-[docs/guides/authentication.md](docs/guides/authentication.md) for wiring
+**Secure-by-default.** `console.New` **returns an error** if `Deps.Identity`
+is unset, rather than handing back a completely unprotected handler. For local
+development, or when authentication is enforced entirely in front of the
+console (an OIDC proxy that also blocks direct access), opt out explicitly with
+`Deps.AllowUnauthenticated: true`.
+
+The audit log records both **allowed** accesses (fail-closed: a failed write
+rejects the request with 500) and **rejected** attempts — 401 (unauthenticated)
+and 403 (denied) — via an `Outcome` field, so brute-force and probing leave a
+trace. Rejection audit is best-effort: a failed write never upgrades a 401/403
+into a 500.
+
+See [docs/guides/authentication.md](docs/guides/authentication.md) for wiring
 OneLogin / Google / any OIDC provider (oauth2-proxy, IAP, ALB or in-app
 go-oidc), authorizer examples and audit-log persistence.
+
+> **Breaking change (v0.x):** `console.New` now errors when `Deps.Identity` is
+> nil. Callers that intentionally run without an identity resolver must set
+> `Deps.AllowUnauthenticated: true`. `port.AuditEntry` gained an `Outcome`
+> field (additive; existing `AuditLog` implementations keep compiling).
 
 See `docs/plans/2026-07-03-customer-management-console.md` in the core
 repository for the full design plan.

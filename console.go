@@ -12,9 +12,13 @@
 // The console never authenticates operators itself — your SSO/OIDC layer
 // does — but it enforces access once identity is handed to it: set
 // Deps.Identity (required identity resolution, 401 otherwise), Deps.Authorize
-// (operator allowlisting, 403 otherwise) and Deps.Audit (fail-closed access
-// recording). Without Deps.Identity the handler is completely unprotected;
-// never expose it that way. See docs/guides/authentication.md.
+// (operator allowlisting, 403 otherwise) and Deps.Audit (access recording;
+// fail-closed on allowed accesses, best-effort on 401/403 attempts).
+//
+// New is secure-by-default: without Deps.Identity it returns an error rather
+// than a completely unprotected handler. Set Deps.AllowUnauthenticated to true
+// to opt out explicitly (local development, or auth enforced fully in front of
+// the console). See docs/guides/authentication.md.
 package console
 
 import (
@@ -67,6 +71,14 @@ type Deps struct {
 	// Requires Identity.
 	Authorize port.Authorizer
 
+	// AllowUnauthenticated must be set explicitly to run the console without
+	// an Identity resolver. Because the console exposes customer billing data,
+	// New is secure-by-default: with Identity unset and this false it returns
+	// an error rather than handing back a completely unprotected handler. Only
+	// opt in for local development, or when authentication is fully enforced in
+	// front of the console (e.g. an OIDC proxy that also blocks direct access).
+	AllowUnauthenticated bool
+
 	// Audit records every data-serving API access (who viewed which
 	// account/contract/invoice). Fail-closed: if a write fails the request
 	// is rejected. NewSlogAuditLog provides a structured-log implementation.
@@ -101,6 +113,9 @@ type ReaderOverrides struct {
 func New(deps Deps) (http.Handler, error) {
 	if deps.Clock == nil {
 		deps.Clock = shared.SystemClock{}
+	}
+	if deps.Identity == nil && !deps.AllowUnauthenticated {
+		return nil, fmt.Errorf("console: Deps.Identity is required (the console serves customer billing data and would otherwise be completely unprotected); set Deps.AllowUnauthenticated to true to opt out explicitly")
 	}
 	if deps.Authorize != nil && deps.Identity == nil {
 		return nil, fmt.Errorf("console: Deps.Authorize requires Deps.Identity (an authorizer cannot act on an unknown operator)")

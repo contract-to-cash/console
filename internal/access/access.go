@@ -59,6 +59,9 @@ func Middleware(opts Options, next http.Handler) http.Handler {
 		if opts.Resolver != nil {
 			resolved, err := opts.Resolver.Resolve(r)
 			if err != nil || resolved == nil || resolved.UserID == "" {
+				// Record the rejected attempt so probing leaves a trace, then
+				// reject. best-effort: see recordRejection.
+				recordRejection(ctx, opts, clock, logger, port.OutcomeUnauthenticated, identity, r)
 				writeError(w, http.StatusUnauthorized, "unauthenticated",
 					"could not resolve an operator identity for this request")
 				return
@@ -70,6 +73,7 @@ func Middleware(opts Options, next http.Handler) http.Handler {
 
 		if opts.Authorizer != nil {
 			if err := opts.Authorizer.Authorize(ctx, identity, r); err != nil {
+				recordRejection(ctx, opts, clock, logger, port.OutcomeDenied, identity, r)
 				writeError(w, http.StatusForbidden, "forbidden",
 					"this operator is not allowed to use the console")
 				return
@@ -77,20 +81,10 @@ func Middleware(opts Options, next http.Handler) http.Handler {
 		}
 
 		if opts.Audit != nil && shouldAudit(r.URL.Path) {
-			action, resourceType, resourceID := actionForPath(r.URL.Path)
-			entry := port.AuditEntry{
-				Time:         clock.Now(),
-				User:         identity,
-				Action:       action,
-				ResourceType: resourceType,
-				ResourceID:   resourceID,
-				Query:        r.URL.RawQuery,
-				RemoteAddr:   r.RemoteAddr,
-				UserAgent:    r.UserAgent(),
-			}
+			entry := auditEntry(clock, port.OutcomeAllowed, identity, r)
 			if err := opts.Audit.Record(ctx, entry); err != nil {
 				// Fail closed: never serve data that was not audited.
-				logger.Error("console audit write failed", "action", action, "error", err)
+				logger.Error("console audit write failed", "action", entry.Action, "error", err)
 				writeError(w, http.StatusInternalServerError, "audit_failed",
 					"the audit log rejected this access record")
 				return
@@ -99,6 +93,49 @@ func Middleware(opts Options, next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// auditEntry builds an AuditEntry for the request with the given outcome.
+func auditEntry(clock shared.Clock, outcome port.Outcome, identity port.Identity, r *http.Request) port.AuditEntry {
+	action, resourceType, resourceID := actionForPath(r.URL.Path)
+	return port.AuditEntry{
+		Time:         clock.Now(),
+		User:         identity,
+		Action:       action,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Query:        r.URL.RawQuery,
+		RemoteAddr:   r.RemoteAddr,
+		UserAgent:    r.UserAgent(),
+		Outcome:      outcome,
+	}
+}
+
+// recordRejection records a 401/403 attempt on the data-serving paths we audit.
+// It always emits a structured warning (the minimum trace of a rejected
+// attempt) and, when an audit sink is configured, best-effort persists an entry.
+//
+// Unlike the allowed path this is deliberately NOT fail-closed: a failed audit
+// write must not upgrade a 401/403 into a 500. Doing so would leak audit-store
+// availability to unauthenticated callers and let a flood of rejected requests
+// escalate into 500s. The request stays rejected; the write failure is logged.
+func recordRejection(ctx context.Context, opts Options, clock shared.Clock, logger *slog.Logger, outcome port.Outcome, identity port.Identity, r *http.Request) {
+	if !shouldAudit(r.URL.Path) {
+		return
+	}
+	entry := auditEntry(clock, outcome, identity, r)
+	logger.Warn("console access rejected",
+		"outcome", string(outcome),
+		"action", entry.Action,
+		"user_id", identity.UserID,
+		"remote_addr", r.RemoteAddr,
+		"path", r.URL.Path)
+	if opts.Audit != nil {
+		if err := opts.Audit.Record(ctx, entry); err != nil {
+			// best-effort: keep the original rejection, just note the failure.
+			logger.Error("console rejection audit write failed", "outcome", string(outcome), "action", entry.Action, "error", err)
+		}
+	}
 }
 
 const apiPrefix = "/api/v1/"

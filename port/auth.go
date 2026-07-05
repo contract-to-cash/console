@@ -37,23 +37,50 @@ type Authorizer interface {
 	Authorize(ctx context.Context, id Identity, r *http.Request) error
 }
 
-// AuditEntry records one console access: who viewed which resource, when,
-// from where. Entries are written before the data is served.
+// Outcome is the access-control decision recorded on an AuditEntry. Allowed
+// entries are written before the data is served (fail-closed); Denied and
+// Unauthenticated entries record rejected attempts (best-effort — a failed
+// write never turns a 401/403 into a 500).
+type Outcome string
+
+const (
+	// OutcomeAllowed marks an access that passed identity resolution and
+	// authorization; the data was (about to be) served.
+	OutcomeAllowed Outcome = "allowed"
+	// OutcomeDenied marks an authenticated operator rejected by the
+	// Authorizer (403).
+	OutcomeDenied Outcome = "denied"
+	// OutcomeUnauthenticated marks a request whose identity could not be
+	// resolved (401).
+	OutcomeUnauthenticated Outcome = "unauthenticated"
+)
+
+// AuditEntry records one console access attempt: who tried to view which
+// resource, when, from where, and whether it was allowed. Allowed entries are
+// written before the data is served; denied/unauthenticated entries record
+// rejected attempts so that probing leaves a trace.
 type AuditEntry struct {
 	Time         time.Time
-	User         Identity // zero-valued when no IdentityResolver is configured
+	User         Identity // zero-valued when unauthenticated or no IdentityResolver is configured
 	Action       string   // e.g. "view_account", "search_customers"
 	ResourceType string   // e.g. "account", "contract", "invoice"
 	ResourceID   string   // empty for searches and cross-resource lists
 	Query        string   // raw query string (search terms, filters, cursors)
 	RemoteAddr   string
 	UserAgent    string
+	// Outcome is the access decision: OutcomeAllowed, OutcomeDenied or
+	// OutcomeUnauthenticated. Added for security auditing; existing
+	// implementations that ignore it keep compiling.
+	Outcome Outcome
 }
 
-// AuditLog persists console access records. The console is fail-closed: if
-// Record returns an error the request is rejected with 500 rather than
-// served unaudited. Implementations that prefer availability over audit
-// completeness can log the failure internally and return nil.
+// AuditLog persists console access records. For OutcomeAllowed entries the
+// console is fail-closed: if Record returns an error the request is rejected
+// with 500 rather than served unaudited. For OutcomeDenied/OutcomeUnauthenticated
+// entries the write is best-effort: a failure is logged but the request is still
+// rejected with its 401/403 (a rejected attempt must not be upgraded to a 500).
+// Implementations that prefer availability over audit completeness can log the
+// failure internally and return nil.
 type AuditLog interface {
 	Record(ctx context.Context, entry AuditEntry) error
 }

@@ -24,8 +24,21 @@ Browser ──> ① Your OIDC/SSO layer ──> ② console.Deps.Identity ──
 | ④ Audit trail | Console records, you store | `port.AuditLog` |
 
 Once `Deps.Identity` is set, **every request — UI assets included — must
-resolve to an operator or is rejected with 401**. Without `Deps.Identity`
-the console is completely open; never expose it that way.
+resolve to an operator or is rejected with 401**.
+
+**Secure-by-default:** `console.New` **returns an error** if `Deps.Identity`
+is nil, rather than handing back a completely open handler. If you deliberately
+run without an identity resolver — local development, or authentication fully
+enforced by a proxy in front of the console — opt out explicitly:
+
+```go
+h, err := console.New(console.Deps{ /* repos... */
+    AllowUnauthenticated: true, // I accept an unprotected console
+})
+```
+
+Only do this when something else guarantees the console is unreachable by
+unauthenticated users; otherwise you are exposing customer billing data.
 
 ```go
 h, err := console.New(console.Deps{
@@ -33,7 +46,7 @@ h, err := console.New(console.Deps{
     Invoices:  invoiceRepo,
     Payments:  paymentRepo,
 
-    Identity:  myResolver,                        // ② required for any protection
+    Identity:  myResolver,                        // ② required (New errors without it, unless AllowUnauthenticated)
     Authorize: myAuthorizer,                      // ③ optional but recommended
     Audit:     console.NewSlogAuditLog(logger),   // ④ strongly recommended
 })
@@ -166,15 +179,34 @@ combination without it.
 
 ## Step ④: the audit trail
 
-With `Deps.Audit` set, the console records every data-serving API request
-**before serving it**: operator, action (`view_account`, `view_invoice`,
-`search_customers`, ...), resource type/ID, query string, remote address and
-user agent. Page-load noise (`/api/v1/meta`, `/api/v1/me`, static assets) is
-skipped.
+With `Deps.Audit` set, the console records every data-serving API request:
+operator, action (`view_account`, `view_invoice`, `search_customers`, ...),
+resource type/ID, query string, remote address, user agent and an **`Outcome`**.
+Page-load noise (`/api/v1/meta`, `/api/v1/me`, static assets) is skipped.
 
-**Fail-closed:** if the audit write fails, the request is rejected with 500
-rather than served unrecorded. If you prefer availability over audit
-completeness, catch errors inside your implementation and return nil.
+`Outcome` distinguishes three cases so that rejected attempts — not just
+successful views — leave a trace:
+
+| `Outcome` | Meaning | HTTP |
+|-----------|---------|------|
+| `allowed` | identity resolved, authorization passed; data served | 200 |
+| `denied` | authenticated operator rejected by the `Authorizer` | 403 |
+| `unauthenticated` | identity could not be resolved | 401 |
+
+Recording 401/403 means brute-force and probing against the data API are
+visible to the audit trail — "who *tried* and was blocked", not only "who
+viewed". Rejected attempts are also logged at `WARN` via `Deps.Logger` even
+without an audit sink.
+
+**Fail-closed on allowed access:** if the audit write for an `allowed` access
+fails, the request is rejected with 500 rather than served unrecorded. If you
+prefer availability over audit completeness, catch errors inside your
+implementation and return nil.
+
+**Best-effort on rejections:** for `denied`/`unauthenticated` outcomes a failed
+audit write is logged but does **not** turn the 401/403 into a 500 — a rejected
+attempt must not be upgradeable to a server error (that would leak audit-store
+availability and let a flood of rejects escalate into 500s).
 
 Built-in structured-log implementation:
 
@@ -185,8 +217,9 @@ Audit: console.NewSlogAuditLog(slog.Default()),
 emits records like:
 
 ```json
-{"level":"INFO","msg":"console.audit","user_id":"alice@yourcompany.com",
- "action":"view_invoice","resource_type":"invoice","resource_id":"01J...",
+{"level":"INFO","msg":"console.audit","outcome":"allowed",
+ "user_id":"alice@yourcompany.com","action":"view_invoice",
+ "resource_type":"invoice","resource_id":"01J...",
  "remote_addr":"10.0.3.7:52114","user_agent":"Mozilla/5.0 ..."}
 ```
 
@@ -198,13 +231,17 @@ type dbAudit struct{ db *sql.DB }
 func (a *dbAudit) Record(ctx context.Context, e port.AuditEntry) error {
     _, err := a.db.ExecContext(ctx, `
         INSERT INTO console_audit_log
-            (occurred_at, user_id, action, resource_type, resource_id, query, remote_addr, user_agent)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        e.Time, e.User.UserID, e.Action, e.ResourceType, e.ResourceID,
+            (occurred_at, outcome, user_id, action, resource_type, resource_id, query, remote_addr, user_agent)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        e.Time, string(e.Outcome), e.User.UserID, e.Action, e.ResourceType, e.ResourceID,
         e.Query, e.RemoteAddr, e.UserAgent)
     return err
 }
 ```
+
+> For `unauthenticated` outcomes `e.User` is zero-valued (there is no resolved
+> operator); filter or index on `outcome` to review rejected attempts. Bear in
+> mind rejection audit is best-effort, so treat its absence as inconclusive.
 
 Note on `RemoteAddr`: behind a proxy it is the proxy's address. If you need
 the original client IP, have your `IdentityResolver` (or a wrapper handler)
@@ -213,7 +250,10 @@ trust that header on its own.
 
 ## Checklist before going live
 
-- [ ] `Deps.Identity` is set (the console 401s without an operator)
+- [ ] `Deps.Identity` is set (the console 401s without an operator; `New`
+      errors outright unless you opt out with `Deps.AllowUnauthenticated`)
+- [ ] You did **not** set `Deps.AllowUnauthenticated` in production unless a
+      proxy in front fully enforces authentication and blocks direct access
 - [ ] Login is enforced *in front* (OIDC proxy or in-app flow) — the
       resolver only *reads* the result, it cannot force a login redirect
 - [ ] Trusted headers cannot be forged (upstream unreachable except via proxy)

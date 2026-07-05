@@ -24,6 +24,7 @@ type slogAuditLog struct {
 func (l *slogAuditLog) Record(ctx context.Context, e port.AuditEntry) error {
 	l.logger.LogAttrs(ctx, slog.LevelInfo, "console.audit",
 		slog.Time("time", e.Time),
+		slog.String("outcome", string(e.Outcome)),
 		slog.String("user_id", e.User.UserID),
 		slog.String("user_email", e.User.Email),
 		slog.String("action", e.Action),
