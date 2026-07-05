@@ -22,6 +22,27 @@ func newDeps(t *testing.T) Deps {
 		Balances:   inmemory.NewInMemoryBalanceRepository(clock),
 		EventStore: store,
 		Clock:      clock,
+		// These tests exercise serving, not auth; opt out of the
+		// secure-by-default identity requirement explicitly.
+		AllowUnauthenticated: true,
+	}
+}
+
+func TestNewRequiresIdentityByDefault(t *testing.T) {
+	deps := newDeps(t)
+	deps.AllowUnauthenticated = false // secure-by-default
+	_, err := New(deps)
+	if err == nil {
+		t.Fatal("expected New to reject a handler with no Identity and AllowUnauthenticated=false")
+	}
+	if !strings.Contains(err.Error(), "Identity") || !strings.Contains(err.Error(), "AllowUnauthenticated") {
+		t.Fatalf("error should mention Identity and AllowUnauthenticated, got %v", err)
+	}
+
+	// Opting in explicitly is accepted.
+	deps.AllowUnauthenticated = true
+	if _, err := New(deps); err != nil {
+		t.Fatalf("New with AllowUnauthenticated=true: %v", err)
 	}
 }
 

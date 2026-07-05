@@ -204,6 +204,114 @@ func TestAuditRecordsAPIAccess(t *testing.T) {
 	}
 }
 
+func TestAllowedAccessRecordsOutcome(t *testing.T) {
+	audit := &memoryAudit{}
+	h := Middleware(Options{
+		Resolver: &staticResolver{identity: alice()},
+		Audit:    audit,
+		Clock:    shared.FixedClock{FixedTime: fixedNow},
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	do(h, "/api/v1/accounts/acc-1")
+
+	entries := audit.all()
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(entries))
+	}
+	if entries[0].Outcome != port.OutcomeAllowed {
+		t.Errorf("outcome = %q, want allowed", entries[0].Outcome)
+	}
+}
+
+func TestUnauthenticatedAccessIsAudited(t *testing.T) {
+	audit := &memoryAudit{}
+	h := Middleware(Options{
+		Resolver: &staticResolver{}, // resolves to nil → 401
+		Audit:    audit,
+		Clock:    shared.FixedClock{FixedTime: fixedNow},
+	}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("handler must not run") }))
+
+	rec := do(h, "/api/v1/accounts/acc-1")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+
+	entries := audit.all()
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 rejection audit entry, got %d", len(entries))
+	}
+	e := entries[0]
+	if e.Outcome != port.OutcomeUnauthenticated {
+		t.Errorf("outcome = %q, want unauthenticated", e.Outcome)
+	}
+	if e.Action != "view_account" || e.ResourceID != "acc-1" {
+		t.Errorf("unexpected entry: %+v", e)
+	}
+	if e.User.UserID != "" {
+		t.Errorf("unauthenticated entry should have empty user, got %q", e.User.UserID)
+	}
+}
+
+func TestDeniedAccessIsAudited(t *testing.T) {
+	audit := &memoryAudit{}
+	h := Middleware(Options{
+		Resolver:   &staticResolver{identity: alice()},
+		Authorizer: &allowlistAuthorizer{allowed: map[string]bool{"someone-else": true}},
+		Audit:      audit,
+		Clock:      shared.FixedClock{FixedTime: fixedNow},
+	}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("handler must not run") }))
+
+	rec := do(h, "/api/v1/accounts/acc-1")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+
+	entries := audit.all()
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 rejection audit entry, got %d", len(entries))
+	}
+	e := entries[0]
+	if e.Outcome != port.OutcomeDenied {
+		t.Errorf("outcome = %q, want denied", e.Outcome)
+	}
+	if e.User.UserID != "alice@example.com" {
+		t.Errorf("denied entry should carry the resolved operator, got %q", e.User.UserID)
+	}
+}
+
+func TestRejectionAuditIsBestEffort(t *testing.T) {
+	// A failing audit sink must not upgrade a 401/403 into a 500.
+	audit := &memoryAudit{err: errors.New("audit store down")}
+	h := Middleware(Options{
+		Resolver: &staticResolver{}, // → 401
+		Audit:    audit,
+		Clock:    shared.FixedClock{FixedTime: fixedNow},
+	}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("handler must not run") }))
+
+	rec := do(h, "/api/v1/accounts/acc-1")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 (rejection audit is best-effort, not fail-closed)", rec.Code)
+	}
+}
+
+func TestRejectionAuditSkipsNoiseAndAssets(t *testing.T) {
+	audit := &memoryAudit{}
+	h := Middleware(Options{
+		Resolver: &staticResolver{}, // everything → 401
+		Audit:    audit,
+		Clock:    shared.FixedClock{FixedTime: fixedNow},
+	}, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	do(h, "/")
+	do(h, "/assets/app.js")
+	do(h, "/api/v1/meta")
+	do(h, "/api/v1/me")
+
+	if entries := audit.all(); len(entries) != 0 {
+		t.Fatalf("expected no rejection audit for UI/meta/me, got %+v", entries)
+	}
+}
+
 func TestAuditSkipsNoiseAndAssets(t *testing.T) {
 	audit := &memoryAudit{}
 	h := Middleware(Options{Audit: audit, Clock: shared.FixedClock{FixedTime: fixedNow}},
