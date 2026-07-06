@@ -201,6 +201,12 @@ func (s *Server) handleAccountBalances(w http.ResponseWriter, r *http.Request) {
 			s.writeReaderError(w, r, err)
 			return
 		}
+		if summary == nil {
+			// A reader must not return (nil, nil) (see port.BalanceReader.Summary);
+			// guard against it so a misbehaving reader yields 404, not a panic in toBalanceSummary.
+			s.writeReaderError(w, r, port.ErrNotFound)
+			return
+		}
 		summaries = append(summaries, summary)
 	}
 	writeJSON(w, http.StatusOK, toList(summaries, toBalanceSummary))
@@ -210,6 +216,12 @@ func (s *Server) handleContractDetail(w http.ResponseWriter, r *http.Request) {
 	detail, err := s.cfg.Contracts.Get(r.Context(), shared.ContractID(r.PathValue("id")))
 	if err != nil {
 		s.writeReaderError(w, r, err)
+		return
+	}
+	if detail == nil {
+		// A reader must report not-found as ErrNotFound (see port.ContractReader.Get);
+		// guard against a (nil, nil) return so a misbehaving reader yields 404, not a panic.
+		s.writeReaderError(w, r, port.ErrNotFound)
 		return
 	}
 	writeJSON(w, http.StatusOK, toContractDetail(detail))
@@ -264,6 +276,12 @@ func (s *Server) handleInvoiceDetail(w http.ResponseWriter, r *http.Request) {
 	detail, err := s.cfg.Invoices.Get(r.Context(), shared.InvoiceID(r.PathValue("id")))
 	if err != nil {
 		s.writeReaderError(w, r, err)
+		return
+	}
+	if detail == nil {
+		// A reader must report not-found as ErrNotFound (see port.InvoiceReader.Get);
+		// guard against a (nil, nil) return so a misbehaving reader yields 404, not a panic.
+		s.writeReaderError(w, r, port.ErrNotFound)
 		return
 	}
 	writeJSON(w, http.StatusOK, toInvoiceDetail(detail))

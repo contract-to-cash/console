@@ -270,6 +270,102 @@ func TestNotFoundMapsTo404(t *testing.T) {
 	}
 }
 
+// nilContractReader returns (nil, nil) from Get, imitating a host reader that
+// follows the CustomerDirectory nil-customer convention the Reader contract
+// forbids. The other methods are unused by the detail endpoint.
+type nilContractReader struct{}
+
+func (nilContractReader) ListByAccount(context.Context, shared.AccountID, port.PageRequest) (port.Page[port.ContractSummary], error) {
+	return port.Page[port.ContractSummary]{}, nil
+}
+func (nilContractReader) Get(context.Context, shared.ContractID) (*port.ContractDetail, error) {
+	return nil, nil
+}
+func (nilContractReader) History(context.Context, shared.ContractID) ([]port.TimelineEntry, error) {
+	return nil, nil
+}
+func (nilContractReader) ListDueForRenewal(context.Context, time.Time) ([]port.ContractSummary, error) {
+	return nil, nil
+}
+func (nilContractReader) ListTrialsEndingSoon(context.Context, time.Time) ([]port.ContractSummary, error) {
+	return nil, nil
+}
+
+// nilInvoiceReader returns (nil, nil) from Get.
+type nilInvoiceReader struct{}
+
+func (nilInvoiceReader) ListByAccount(context.Context, shared.AccountID, port.PageRequest) (port.Page[port.InvoiceSummary], error) {
+	return port.Page[port.InvoiceSummary]{}, nil
+}
+func (nilInvoiceReader) ListByContract(context.Context, shared.ContractID, port.PageRequest) (port.Page[port.InvoiceSummary], error) {
+	return port.Page[port.InvoiceSummary]{}, nil
+}
+func (nilInvoiceReader) ListByStatus(context.Context, invoice.InvoiceStatus, port.PageRequest) (port.Page[port.InvoiceSummary], error) {
+	return port.Page[port.InvoiceSummary]{}, nil
+}
+func (nilInvoiceReader) ListOverdue(context.Context, port.PageRequest) (port.Page[port.InvoiceSummary], error) {
+	return port.Page[port.InvoiceSummary]{}, nil
+}
+func (nilInvoiceReader) Get(context.Context, shared.InvoiceID) (*port.InvoiceDetail, error) {
+	return nil, nil
+}
+
+// nilBalanceReader returns (nil, nil) from Summary.
+type nilBalanceReader struct{}
+
+func (nilBalanceReader) Summary(context.Context, shared.AccountID, shared.Currency) (*port.BalanceSummary, error) {
+	return nil, nil
+}
+
+// TestReaderNilReturnMapsTo404 verifies that a reader violating the Reader
+// contract by returning (nil, nil) yields a 404 rather than a nil-dereference
+// panic (which net/http would surface as a 500 + goroutine stack). Regression
+// test for issue #10.
+func TestReaderNilReturnMapsTo404(t *testing.T) {
+	clock := shared.FixedClock{FixedTime: fixedNow}
+	f := newFixture(t, false)
+
+	cases := []struct {
+		name string
+		cfg  Config
+		path string
+	}{
+		{
+			name: "contract detail",
+			cfg:  Config{Contracts: nilContractReader{}, Clock: clock},
+			path: "/api/v1/contracts/" + f.contractID.String(),
+		},
+		{
+			name: "invoice detail",
+			cfg:  Config{Invoices: nilInvoiceReader{}, Clock: clock},
+			path: "/api/v1/invoices/" + f.invoiceID.String(),
+		},
+		{
+			name: "account balances",
+			cfg: Config{
+				Balances:   nilBalanceReader{},
+				Currencies: []shared.Currency{shared.CurrencyJPY},
+				Clock:      clock,
+			},
+			path: "/api/v1/accounts/" + f.accountID.String() + "/balances",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := NewServer(tc.cfg).Handler()
+			code, body := get(t, handler, tc.path)
+			if code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404: %v", code, body)
+			}
+			errObj := asMap(t, body["error"])
+			if errObj["code"] != "not_found" {
+				t.Errorf("error code = %v, want not_found", errObj["code"])
+			}
+		})
+	}
+}
+
 func TestCustomerSearchWithoutDirectory(t *testing.T) {
 	f := newFixture(t, false)
 	code, body := get(t, f.handler, "/api/v1/customers?q=alice")
