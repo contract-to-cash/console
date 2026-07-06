@@ -85,9 +85,6 @@ go-oidc), authorizer examples and audit-log persistence.
 > `Deps.AllowUnauthenticated: true`. `port.AuditEntry` gained an `Outcome`
 > field (additive; existing `AuditLog` implementations keep compiling).
 
-See `docs/plans/2026-07-03-customer-management-console.md` in the core
-repository for the full design plan.
-
 ## Development
 
 ```bash

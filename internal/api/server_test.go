@@ -270,6 +270,52 @@ func TestNotFoundMapsTo404(t *testing.T) {
 	}
 }
 
+// TestTimelineNotFoundMapsTo404 verifies that /contracts/{bogus}/timeline
+// answers 404 like /contracts/{bogus}, rather than 200 with an empty list
+// (issue #12 item 1).
+func TestTimelineNotFoundMapsTo404(t *testing.T) {
+	f := newFixture(t, false)
+	code, body := get(t, f.handler, "/api/v1/contracts/"+shared.NewContractID().String()+"/timeline")
+	if code != http.StatusNotFound {
+		t.Fatalf("timeline of unknown contract: status = %d, want 404: %v", code, body)
+	}
+	errObj := asMap(t, body["error"])
+	if errObj["code"] != "not_found" {
+		t.Errorf("error code = %v, want not_found", errObj["code"])
+	}
+}
+
+// TestInvalidLimitIs400 verifies that a non-integer ?limit surfaces as a 400
+// rather than silently falling back to the default page size, matching the
+// ?status= strictness (issue #12 item 4).
+func TestInvalidLimitIs400(t *testing.T) {
+	f := newFixture(t, false)
+
+	// A non-integer limit is rejected across list endpoints sharing the parser.
+	for _, path := range []string{
+		"/api/v1/accounts/" + f.accountID.String() + "/invoices?limit=abc",
+		"/api/v1/accounts/" + f.accountID.String() + "/contracts?limit=abc",
+		"/api/v1/accounts/" + f.accountID.String() + "/payments?limit=abc",
+		"/api/v1/contracts/" + f.contractID.String() + "/invoices?limit=abc",
+		"/api/v1/invoices?status=draft&limit=abc",
+	} {
+		code, body := get(t, f.handler, path)
+		if code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400: %v", path, code, body)
+		}
+		errObj := asMap(t, body["error"])
+		if errObj["code"] != "invalid_limit" {
+			t.Errorf("%s: error code = %v, want invalid_limit", path, errObj["code"])
+		}
+	}
+
+	// An absent limit still succeeds with the default page.
+	code, body := get(t, f.handler, "/api/v1/accounts/"+f.accountID.String()+"/invoices")
+	if code != http.StatusOK {
+		t.Fatalf("absent limit: status = %d, want 200: %v", code, body)
+	}
+}
+
 // nilContractReader returns (nil, nil) from Get, imitating a host reader that
 // follows the CustomerDirectory nil-customer convention the Reader contract
 // forbids. The other methods are unused by the detail endpoint.

@@ -71,6 +71,17 @@ func (c *Contracts) History(ctx context.Context, id shared.ContractID) ([]port.T
 	if err != nil {
 		return nil, notFound(err)
 	}
+	if len(history) == 0 {
+		// The temporal query returns an empty slice (not an error) for an
+		// unknown stream, which would make /timeline answer 200 [] for a bogus
+		// contract ID while /contracts/{id} answers 404. An event-sourced
+		// contract always has at least a created event, so an empty history
+		// means no such contract; confirm via the repository and surface the
+		// not-found so both endpoints agree.
+		if _, ferr := c.repo.FindByID(ctx, id); ferr != nil {
+			return nil, notFound(ferr)
+		}
+	}
 	entries := make([]port.TimelineEntry, len(history))
 	for i, h := range history {
 		entries[i] = port.TimelineEntry{

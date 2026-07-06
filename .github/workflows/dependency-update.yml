@@ -1,0 +1,32 @@
+name: Dependency drift check
+
+# The console pins contract-to-cash/core in go.mod. Several safety nets only
+# fire when core is bumped: the exhaustive `isKnownInvoiceStatus` guard, the
+# audit-drift test, and the reader/DTO mappings against core's types. If core
+# releases and nobody bumps go.mod, those guards never get exercised. This
+# weekly job fails loudly when a newer core release is available, so the drift
+# guards are given a chance to run.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch: {}
+
+jobs:
+  core-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check for a newer contract-to-cash/core
+        run: |
+          set -euo pipefail
+          update=$(go list -m -u -f '{{if .Update}}{{.Path}} {{.Version}} -> {{.Update.Version}}{{end}}' github.com/contract-to-cash/core)
+          if [ -n "$update" ]; then
+            echo "::error::A newer contract-to-cash/core release is available: $update"
+            echo "Bump go.mod (go get github.com/contract-to-cash/core@latest), then run 'make check' so the exhaustive/audit-drift guards run against the new core."
+            exit 1
+          fi
+          echo "contract-to-cash/core is up to date."

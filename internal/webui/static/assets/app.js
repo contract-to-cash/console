@@ -7,6 +7,15 @@
 const app = document.getElementById("app");
 let meta = { features: {}, currencies: [] };
 
+/* Route-generation token. route() bumps it on every navigation; an async view
+ * captures it on entry and bails out before writing to `app` if it changed
+ * meanwhile, so a slow response for a previous route can't clobber the current
+ * view (fast A→B navigation where A resolves after B rendered). */
+let routeGen = 0;
+function isStale(gen) {
+  return gen !== routeGen;
+}
+
 /* ---------- helpers ---------- */
 
 async function api(path) {
@@ -39,7 +48,11 @@ function el(tag, attrs = {}, ...children) {
 function money(m) {
   if (!m) return "—";
   const n = Number(m.amount);
-  const text = Number.isFinite(n)
+  // Number() loses precision above 2^53, so only format through the number
+  // path when the value round-trips exactly (a finite safe integer). Anything
+  // else — very large amounts, non-finite, or decimals that would lose
+  // precision — falls back to the exact string the API produced.
+  const text = Number.isSafeInteger(n)
     ? n.toLocaleString(undefined, { maximumFractionDigits: 4 })
     : m.amount;
   return `${text} ${m.currency}`;
@@ -212,14 +225,17 @@ function viewHome() {
 }
 
 async function viewAccount(id) {
+  const gen = routeGen;
   app.replaceChildren(el("h1", {}, "Account"), el("p", { class: "muted" }, "Loading…"));
   let profile = { account_id: id };
   try {
     profile = await api(`/accounts/${encodeURIComponent(id)}`);
   } catch (err) {
+    if (isStale(gen)) return;
     app.replaceChildren(el("h1", {}, "Account"), errorBanner(err));
     return;
   }
+  if (isStale(gen)) return;
   const c = profile.customer;
   const header = el("div", { class: "card" }, kv([
     ["Name", c ? c.name : null],
@@ -269,14 +285,17 @@ async function viewAccount(id) {
 }
 
 async function viewContract(id) {
+  const gen = routeGen;
   app.replaceChildren(el("h1", {}, "Contract"), el("p", { class: "muted" }, "Loading…"));
   let d;
   try {
     d = await api(`/contracts/${encodeURIComponent(id)}`);
   } catch (err) {
+    if (isStale(gen)) return;
     app.replaceChildren(el("h1", {}, "Contract"), errorBanner(err));
     return;
   }
+  if (isStale(gen)) return;
 
   const detailCard = el("div", { class: "card" }, kv([
     ["Status", badge(d.status)],
@@ -319,14 +338,17 @@ async function viewContract(id) {
 }
 
 async function viewInvoice(id) {
+  const gen = routeGen;
   app.replaceChildren(el("h1", {}, "Invoice"), el("p", { class: "muted" }, "Loading…"));
   let d;
   try {
     d = await api(`/invoices/${encodeURIComponent(id)}`);
   } catch (err) {
+    if (isStale(gen)) return;
     app.replaceChildren(el("h1", {}, "Invoice"), errorBanner(err));
     return;
   }
+  if (isStale(gen)) return;
 
   const breakdown = el("div", { class: "card" }, kv([
     ["Status", badge(d.status)],
@@ -378,12 +400,15 @@ function viewInvoicesByStatus(status) {
 }
 
 async function viewContractList(title, path) {
+  const gen = routeGen;
   app.replaceChildren(el("h1", {}, title), el("p", { class: "muted" }, "Loading…"));
   try {
     const page = await api(path);
+    if (isStale(gen)) return;
     app.replaceChildren(el("h1", {}, title),
       table(CONTRACT_HEADERS, page.items.map(contractRow)));
   } catch (err) {
+    if (isStale(gen)) return;
     app.replaceChildren(el("h1", {}, title), errorBanner(err));
   }
 }
@@ -391,6 +416,7 @@ async function viewContractList(title, path) {
 /* ---------- router ---------- */
 
 function route() {
+  routeGen += 1;
   const hash = location.hash.replace(/^#\/?/, "");
   const [head, ...rest] = hash.split("/");
   const arg = decodeURIComponent(rest.join("/"));

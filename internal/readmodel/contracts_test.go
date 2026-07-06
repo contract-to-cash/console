@@ -144,6 +144,19 @@ func TestContractsHistoryUnavailableWithoutEventStore(t *testing.T) {
 	}
 }
 
+// TestContractsHistoryNotFound verifies that requesting the timeline of an
+// unknown contract reports ErrNotFound rather than an empty timeline, so
+// /timeline and /contracts/{id} agree (issue #12 item 1). The temporal query
+// returns an empty slice for an unknown stream; History must map that to 404.
+func TestContractsHistoryNotFound(t *testing.T) {
+	store, repo, clock := newContractStack(t)
+	r := NewContracts(repo, store, clock)
+	_, err := r.History(context.Background(), shared.NewContractID())
+	if !errors.Is(err, port.ErrNotFound) {
+		t.Fatalf("expected port.ErrNotFound for unknown contract timeline, got %v", err)
+	}
+}
+
 func TestContractsListDueForRenewal(t *testing.T) {
 	store, repo, clock := newContractStack(t)
 	accountID := shared.NewAccountID()
