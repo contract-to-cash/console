@@ -118,6 +118,11 @@ type TimelineEntry struct {
 // account or by a date window.
 type ContractReader interface {
 	ListByAccount(ctx context.Context, id shared.AccountID, page PageRequest) (Page[ContractSummary], error)
+	// Get returns the contract detail for id. When the contract does not exist
+	// it must report not-found as ErrNotFound (a wrapped or bare
+	// port.ErrNotFound); returning (nil, nil) is invalid. Unlike
+	// CustomerDirectory.Get — where a nil customer signals an unmapped account —
+	// a nil ContractDetail is never a valid success value here.
 	Get(ctx context.Context, id shared.ContractID) (*ContractDetail, error)
 	// History returns the contract's event timeline, oldest first. Readers
 	// without event-store access return ErrTimelineUnavailable.
@@ -174,6 +179,9 @@ type InvoiceReader interface {
 	ListByContract(ctx context.Context, id shared.ContractID, page PageRequest) (Page[InvoiceSummary], error)
 	ListByStatus(ctx context.Context, status invoice.InvoiceStatus, page PageRequest) (Page[InvoiceSummary], error)
 	ListOverdue(ctx context.Context, page PageRequest) (Page[InvoiceSummary], error)
+	// Get returns the invoice detail for id. When the invoice does not exist it
+	// must report not-found as ErrNotFound (a wrapped or bare port.ErrNotFound);
+	// returning (nil, nil) is invalid.
 	Get(ctx context.Context, id shared.InvoiceID) (*InvoiceDetail, error)
 }
 
@@ -220,5 +228,9 @@ type BalanceSummary struct {
 // BalanceReader serves credit-ledger views. Core's balance queries are
 // per-currency, so the summary is scoped to a single currency.
 type BalanceReader interface {
+	// Summary returns the account's credit balance in the given currency. When
+	// the account has no balance it must return an empty BalanceSummary (or
+	// report ErrNotFound), not (nil, nil): a nil summary with a nil error is
+	// invalid.
 	Summary(ctx context.Context, id shared.AccountID, currency shared.Currency) (*BalanceSummary, error)
 }
