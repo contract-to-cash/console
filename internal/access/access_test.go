@@ -198,6 +198,9 @@ func TestAuditRecordsAPIAccess(t *testing.T) {
 	if first.UserAgent != "test-agent" || first.RemoteAddr == "" {
 		t.Errorf("request context missing: %+v", first)
 	}
+	if first.Method != http.MethodGet {
+		t.Errorf("audit method = %q, want GET", first.Method)
+	}
 	second := entries[1]
 	if second.Action != "search_customers" || second.Query != "q=alice" {
 		t.Errorf("unexpected second entry: %+v", second)
@@ -345,35 +348,49 @@ func TestAuditFailureIsFailClosed(t *testing.T) {
 	}
 }
 
-func TestActionForPath(t *testing.T) {
+func TestActionFor(t *testing.T) {
 	tests := []struct {
+		method       string
 		path         string
 		action       string
 		resourceType string
 		resourceID   string
 	}{
-		{"/api/v1/customers", "search_customers", "customer", ""},
-		{"/api/v1/accounts/a1", "view_account", "account", "a1"},
-		{"/api/v1/accounts/a1/contracts", "list_account_contracts", "account", "a1"},
-		{"/api/v1/accounts/a1/invoices", "list_account_invoices", "account", "a1"},
-		{"/api/v1/accounts/a1/payments", "list_account_payments", "account", "a1"},
-		{"/api/v1/accounts/a1/balances", "view_account_balances", "account", "a1"},
-		{"/api/v1/contracts/c1", "view_contract", "contract", "c1"},
-		{"/api/v1/contracts/c1/timeline", "view_contract_timeline", "contract", "c1"},
-		{"/api/v1/contracts/c1/invoices", "list_contract_invoices", "contract", "c1"},
-		{"/api/v1/invoices", "list_invoices", "invoice", ""},
-		{"/api/v1/invoices/i1", "view_invoice", "invoice", "i1"},
-		{"/api/v1/invoices/i1/payments", "list_invoice_payments", "invoice", "i1"},
-		{"/api/v1/views/renewals", "view_renewals", "contract", ""},
-		{"/api/v1/views/trials-ending", "view_trials_ending", "contract", ""},
-		{"/api/v1/something-new", "api_request", "", ""},
+		// GET reads: the resource-specific read actions (all routes today).
+		{"GET", "/api/v1/customers", "search_customers", "customer", ""},
+		{"GET", "/api/v1/accounts/a1", "view_account", "account", "a1"},
+		{"GET", "/api/v1/accounts/a1/contracts", "list_account_contracts", "account", "a1"},
+		{"GET", "/api/v1/accounts/a1/invoices", "list_account_invoices", "account", "a1"},
+		{"GET", "/api/v1/accounts/a1/payments", "list_account_payments", "account", "a1"},
+		{"GET", "/api/v1/accounts/a1/balances", "view_account_balances", "account", "a1"},
+		{"GET", "/api/v1/contracts/c1", "view_contract", "contract", "c1"},
+		{"GET", "/api/v1/contracts/c1/timeline", "view_contract_timeline", "contract", "c1"},
+		{"GET", "/api/v1/contracts/c1/invoices", "list_contract_invoices", "contract", "c1"},
+		{"GET", "/api/v1/invoices", "list_invoices", "invoice", ""},
+		{"GET", "/api/v1/invoices/i1", "view_invoice", "invoice", "i1"},
+		{"GET", "/api/v1/invoices/i1/payments", "list_invoice_payments", "invoice", "i1"},
+		{"GET", "/api/v1/views/renewals", "view_renewals", "contract", ""},
+		{"GET", "/api/v1/views/trials-ending", "view_trials_ending", "contract", ""},
+		{"GET", "/api/v1/something-new", "api_request", "", ""},
+		// HEAD is a read, treated like GET.
+		{"HEAD", "/api/v1/invoices/i1", "view_invoice", "invoice", "i1"},
+		// Write methods on a known path get a distinct "<verb>_<resource>"
+		// action (Phase 3 command-port convention) rather than reusing the GET
+		// read action. resourceType/ID stay path-derived.
+		{"POST", "/api/v1/invoices/i1", "create_invoice", "invoice", "i1"},
+		{"POST", "/api/v1/accounts/a1", "create_account", "account", "a1"},
+		{"PUT", "/api/v1/contracts/c1", "update_contract", "contract", "c1"},
+		{"PATCH", "/api/v1/contracts/c1", "update_contract", "contract", "c1"},
+		{"DELETE", "/api/v1/invoices/i1", "delete_invoice", "invoice", "i1"},
+		// A write to an unmapped path still degrades to the catch-all.
+		{"POST", "/api/v1/something-new", "api_request", "", ""},
 	}
 	for _, tt := range tests {
-		t.Run(tt.path, func(t *testing.T) {
-			action, resourceType, resourceID := actionForPath(tt.path)
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			action, resourceType, resourceID := actionFor(tt.method, tt.path)
 			if action != tt.action || resourceType != tt.resourceType || resourceID != tt.resourceID {
-				t.Errorf("actionForPath(%s) = (%s, %s, %s), want (%s, %s, %s)",
-					tt.path, action, resourceType, resourceID, tt.action, tt.resourceType, tt.resourceID)
+				t.Errorf("actionFor(%s, %s) = (%s, %s, %s), want (%s, %s, %s)",
+					tt.method, tt.path, action, resourceType, resourceID, tt.action, tt.resourceType, tt.resourceID)
 			}
 		})
 	}

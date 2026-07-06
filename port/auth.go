@@ -60,10 +60,15 @@ const (
 // written before the data is served; denied/unauthenticated entries record
 // rejected attempts so that probing leaves a trace.
 type AuditEntry struct {
-	Time         time.Time
-	User         Identity // zero-valued when unauthenticated or no IdentityResolver is configured
-	Action       string   // e.g. "view_account", "search_customers"
-	ResourceType string   // e.g. "account", "contract", "invoice"
+	Time time.Time
+	User Identity // zero-valued when unauthenticated or no IdentityResolver is configured
+	// Method is the request's HTTP method (e.g. "GET", "POST"). Every route is
+	// GET today, but the action is keyed on (Method, path) so a future write
+	// port is not recorded under a read action. Added ahead of the Phase 3
+	// command ports; implementations that ignore it keep compiling.
+	Method       string
+	Action       string // e.g. "view_account", "search_customers"
+	ResourceType string // e.g. "account", "contract", "invoice"
 	ResourceID   string   // empty for searches and cross-resource lists
 	Query        string   // raw query string (search terms, filters, cursors)
 	RemoteAddr   string

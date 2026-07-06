@@ -97,10 +97,11 @@ func Middleware(opts Options, next http.Handler) http.Handler {
 
 // auditEntry builds an AuditEntry for the request with the given outcome.
 func auditEntry(clock shared.Clock, outcome port.Outcome, identity port.Identity, r *http.Request) port.AuditEntry {
-	action, resourceType, resourceID := actionForPath(r.URL.Path)
+	action, resourceType, resourceID := actionFor(r.Method, r.URL.Path)
 	return port.AuditEntry{
 		Time:         clock.Now(),
 		User:         identity,
+		Method:       r.Method,
 		Action:       action,
 		ResourceType: resourceType,
 		ResourceID:   resourceID,
@@ -153,9 +154,47 @@ func shouldAudit(path string) bool {
 	return true
 }
 
-// actionForPath maps an API path to an audit action and its subject
+// actionFor maps an HTTP method and API path to an audit action plus the
+// subject resource it touches. The subject (resourceType/resourceID) is
+// derived from the path; the action verb depends on the method.
+//
+// Every route today is GET, so GET (and HEAD) keep the resource-specific read
+// actions ("view_account", "list_account_invoices", "search_customers", …).
+// The write verbs are defined ahead of the Phase 3 command ports (see README)
+// so that a future POST/PUT/PATCH/DELETE on a known path is recorded under a
+// distinct "<verb>_<resource>" action (POST→create, PUT/PATCH→update,
+// DELETE→delete; other methods fall back to their lowercased name) instead of
+// silently reusing the GET read action. Unknown paths still degrade to the
+// catch-all "api_request".
+func actionFor(method, path string) (action, resourceType, resourceID string) {
+	action, resourceType, resourceID = readActionForPath(path)
+	if method == http.MethodGet || method == http.MethodHead || resourceType == "" {
+		// Reads and unmapped paths (empty resourceType, i.e. "api_request")
+		// keep the path-derived action unchanged.
+		return action, resourceType, resourceID
+	}
+	return writeVerb(method) + "_" + resourceType, resourceType, resourceID
+}
+
+// writeVerb maps a mutating HTTP method to the verb used in audit action
+// names. Unmapped methods fall back to the lowercased method so nothing is
+// silently dropped.
+func writeVerb(method string) string {
+	switch method {
+	case http.MethodPost:
+		return "create"
+	case http.MethodPut, http.MethodPatch:
+		return "update"
+	case http.MethodDelete:
+		return "delete"
+	default:
+		return strings.ToLower(method)
+	}
+}
+
+// readActionForPath maps an API path to the read action and its subject
 // resource. Unknown paths are still recorded, as "api_request".
-func actionForPath(path string) (action, resourceType, resourceID string) {
+func readActionForPath(path string) (action, resourceType, resourceID string) {
 	segments := strings.Split(strings.Trim(strings.TrimPrefix(path, apiPrefix), "/"), "/")
 	switch segments[0] {
 	case "customers":
