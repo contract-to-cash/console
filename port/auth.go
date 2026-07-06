@@ -69,8 +69,8 @@ type AuditEntry struct {
 	Method       string
 	Action       string // e.g. "view_account", "search_customers"
 	ResourceType string // e.g. "account", "contract", "invoice"
-	ResourceID   string   // empty for searches and cross-resource lists
-	Query        string   // raw query string (search terms, filters, cursors)
+	ResourceID   string // empty for searches and cross-resource lists
+	Query        string // raw query string (search terms, filters, cursors)
 	RemoteAddr   string
 	UserAgent    string
 	// Outcome is the access decision: OutcomeAllowed, OutcomeDenied or
