@@ -27,6 +27,7 @@ func (l *slogAuditLog) Record(ctx context.Context, e port.AuditEntry) error {
 		slog.String("outcome", string(e.Outcome)),
 		slog.String("user_id", e.User.UserID),
 		slog.String("user_email", e.User.Email),
+		slog.String("method", e.Method),
 		slog.String("action", e.Action),
 		slog.String("resource_type", e.ResourceType),
 		slog.String("resource_id", e.ResourceID),

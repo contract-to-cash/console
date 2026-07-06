@@ -7,14 +7,15 @@ import (
 	"testing"
 )
 
-// routePattern captures the path from each `mux.HandleFunc("GET <path>", ...)`
-// registration in the API server. The api package owns the routing table; this
-// test reads it from source so that adding a route there is automatically
-// covered here without a second hand-maintained list.
-var routePattern = regexp.MustCompile(`HandleFunc\("(?:GET|POST|PUT|PATCH|DELETE) (/api/v1/[^"]*)"`)
+// routePattern captures the method and path from each
+// `mux.HandleFunc("GET <path>", ...)` registration in the API server. The api
+// package owns the routing table; this test reads it from source so that adding
+// a route there is automatically covered here without a second hand-maintained
+// list.
+var routePattern = regexp.MustCompile(`HandleFunc\("(GET|POST|PUT|PATCH|DELETE) (/api/v1/[^"]*)"`)
 
 // TestAuditActionMapHasNoDrift guards against the audit action map
-// (actionForPath) silently falling behind the API's route table. Every route
+// (actionFor) silently falling behind the API's route table. Every route
 // the server registers must either be intentionally excluded from auditing
 // (shouldAudit == false, i.e. the meta/me bootstrap endpoints) or map to a
 // concrete audit action — never degrade to the catch-all "api_request", which
@@ -36,7 +37,8 @@ func TestAuditActionMapHasNoDrift(t *testing.T) {
 
 	audited := 0
 	for _, m := range matches {
-		pattern := m[1]
+		method := m[1]
+		pattern := m[2]
 		path := concretizeRoute(pattern)
 
 		if !shouldAudit(path) {
@@ -45,10 +47,10 @@ func TestAuditActionMapHasNoDrift(t *testing.T) {
 		}
 		audited++
 
-		action, resourceType, _ := actionForPath(path)
+		action, resourceType, _ := actionFor(method, path)
 		if action == "api_request" || resourceType == "" {
-			t.Errorf("route %q degrades to the catch-all audit action (action=%q, resourceType=%q); "+
-				"add it to actionForPath in internal/access/access.go", pattern, action, resourceType)
+			t.Errorf("route %q %q degrades to the catch-all audit action (action=%q, resourceType=%q); "+
+				"add it to actionFor in internal/access/access.go", method, pattern, action, resourceType)
 		}
 	}
 

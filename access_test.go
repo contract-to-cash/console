@@ -131,6 +131,7 @@ func TestNewSlogAuditLogWrites(t *testing.T) {
 	log := NewSlogAuditLog(logger)
 	err := log.Record(context.Background(), port.AuditEntry{
 		User:   port.Identity{UserID: "alice@example.com"},
+		Method: "GET",
 		Action: "view_invoice", ResourceType: "invoice", ResourceID: "inv-1",
 	})
 	if err != nil {
@@ -139,5 +140,8 @@ func TestNewSlogAuditLogWrites(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "alice@example.com") || !strings.Contains(out, "view_invoice") || !strings.Contains(out, "inv-1") {
 		t.Errorf("audit line missing fields: %s", out)
+	}
+	if !strings.Contains(out, `"method":"GET"`) {
+		t.Errorf("audit line missing method field: %s", out)
 	}
 }
