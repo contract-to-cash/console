@@ -21,7 +21,7 @@ jobs:
           # Pin the linter version so lint rules do not shift under us between
           # CI runs (or drift from what developers run locally). Bump this
           # deliberately together with any .golangci.yml changes.
-          version: v2.1.6
+          version: v2.5.0
       - name: gofmt
         run: make fmt
       - name: Test
