@@ -114,8 +114,16 @@ func New(deps Deps) (http.Handler, error) {
 	if deps.Clock == nil {
 		deps.Clock = shared.SystemClock{}
 	}
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
 	if deps.Identity == nil && !deps.AllowUnauthenticated {
 		return nil, fmt.Errorf("console: Deps.Identity is required (the console serves customer billing data and would otherwise be completely unprotected); set Deps.AllowUnauthenticated to true to opt out explicitly")
+	}
+	if deps.Identity == nil && deps.AllowUnauthenticated {
+		// A dev-config copy-paste can silently disable all authentication in
+		// production. Make the opt-out audible so it shows up in logs.
+		deps.Logger.Warn("console: running without an identity resolver (Deps.AllowUnauthenticated=true); all authentication is disabled — ensure auth is enforced in front of the console (SSO/OIDC proxy)")
 	}
 	if deps.Authorize != nil && deps.Identity == nil {
 		return nil, fmt.Errorf("console: Deps.Authorize requires Deps.Identity (an authorizer cannot act on an unknown operator)")

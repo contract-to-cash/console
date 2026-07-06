@@ -134,6 +134,12 @@ func seed(
 
 	// Alice: an active monthly subscription with an invoice, a payment and
 	// some credit balance.
+	//
+	// This seeder drives aggregate state transitions directly and builds no
+	// plugin.Registry, so it fires no lifecycle hooks — fine for demo data. A
+	// real integrator wires a Registry and fires the OnContractCreate /
+	// OnContractActivate hooks right here, after Create/Activate + Save (the
+	// integrator-fired hooks in core plugin-system.md §5.3).
 	sub := contract.NewContractAggregate(shared.NewContractID(), clock)
 	must(sub.Create(contract.CreateContractCommand{
 		IdempotencyKey: "demo-alice-sub",
@@ -175,6 +181,10 @@ func seed(
 	must(balances.Save(ctx, credit))
 
 	// Bob: a trialing contract, so the "trials ending" view has content.
+	// As above, a real integrator would fire the OnContractCreate hook here
+	// after Create + Save (trial expiry itself is later driven by
+	// batch.TrialExpirationProcessor, which fires OnContractTrialEnd — see core
+	// plugin-system.md §5.3).
 	trial := contract.NewContractAggregate(shared.NewContractID(), clock)
 	must(trial.Create(contract.CreateContractCommand{
 		IdempotencyKey: "demo-bob-trial",

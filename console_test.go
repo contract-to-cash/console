@@ -1,15 +1,26 @@
 package console
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/contract-to-cash/console/port"
 	"github.com/contract-to-cash/core/domain/shared"
 	"github.com/contract-to-cash/core/infrastructure/inmemory"
 )
+
+// stubResolver is a minimal port.IdentityResolver for tests that only need an
+// identity resolver to be present.
+type stubResolver struct{}
+
+func (stubResolver) Resolve(*http.Request) (*port.Identity, error) {
+	return &port.Identity{UserID: "tester"}, nil
+}
 
 func newDeps(t *testing.T) Deps {
 	t.Helper()
@@ -43,6 +54,43 @@ func TestNewRequiresIdentityByDefault(t *testing.T) {
 	deps.AllowUnauthenticated = true
 	if _, err := New(deps); err != nil {
 		t.Fatalf("New with AllowUnauthenticated=true: %v", err)
+	}
+}
+
+// TestNewWarnsWhenUnauthenticated verifies that opting out of the identity
+// requirement emits an audible Warn, so a dev-config copy-paste that disables
+// all authentication in production shows up in logs (issue #12 item 3).
+func TestNewWarnsWhenUnauthenticated(t *testing.T) {
+	var buf bytes.Buffer
+	deps := newDeps(t) // AllowUnauthenticated=true, no Identity
+	deps.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	if _, err := New(deps); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "level=WARN") {
+		t.Errorf("expected a WARN log for the unauthenticated opt-out, got: %q", logged)
+	}
+	if !strings.Contains(logged, "AllowUnauthenticated") {
+		t.Errorf("warning should mention AllowUnauthenticated, got: %q", logged)
+	}
+}
+
+// TestNewDoesNotWarnWithIdentity verifies the opt-out warning is silent when an
+// identity resolver is configured.
+func TestNewDoesNotWarnWithIdentity(t *testing.T) {
+	var buf bytes.Buffer
+	deps := newDeps(t)
+	deps.AllowUnauthenticated = false
+	deps.Identity = stubResolver{}
+	deps.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	if _, err := New(deps); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if strings.Contains(buf.String(), "AllowUnauthenticated") {
+		t.Errorf("did not expect an unauthenticated warning with Identity set, got: %q", buf.String())
 	}
 }
 

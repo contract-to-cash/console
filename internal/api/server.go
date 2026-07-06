@@ -135,7 +135,11 @@ func (s *Server) handleCustomerSearch(w http.ResponseWriter, r *http.Request) {
 			"no CustomerDirectory was provided; navigate by account ID instead")
 		return
 	}
-	page, err := s.cfg.Customers.Search(r.Context(), r.URL.Query().Get("q"), pageRequest(r))
+	pageReq, ok := pageRequest(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.cfg.Customers.Search(r.Context(), r.URL.Query().Get("q"), pageReq)
 	if err != nil {
 		s.writeInternal(w, r, err)
 		return
@@ -161,7 +165,11 @@ func (s *Server) handleAccountProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAccountContracts(w http.ResponseWriter, r *http.Request) {
-	page, err := s.cfg.Contracts.ListByAccount(r.Context(), shared.AccountID(r.PathValue("id")), pageRequest(r))
+	pageReq, ok := pageRequest(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.cfg.Contracts.ListByAccount(r.Context(), shared.AccountID(r.PathValue("id")), pageReq)
 	if err != nil {
 		s.writeReaderError(w, r, err)
 		return
@@ -170,7 +178,11 @@ func (s *Server) handleAccountContracts(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAccountInvoices(w http.ResponseWriter, r *http.Request) {
-	page, err := s.cfg.Invoices.ListByAccount(r.Context(), shared.AccountID(r.PathValue("id")), pageRequest(r))
+	pageReq, ok := pageRequest(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.cfg.Invoices.ListByAccount(r.Context(), shared.AccountID(r.PathValue("id")), pageReq)
 	if err != nil {
 		s.writeReaderError(w, r, err)
 		return
@@ -179,7 +191,11 @@ func (s *Server) handleAccountInvoices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAccountPayments(w http.ResponseWriter, r *http.Request) {
-	page, err := s.cfg.Payments.ListByAccount(r.Context(), shared.AccountID(r.PathValue("id")), pageRequest(r))
+	pageReq, ok := pageRequest(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.cfg.Payments.ListByAccount(r.Context(), shared.AccountID(r.PathValue("id")), pageReq)
 	if err != nil {
 		s.writeReaderError(w, r, err)
 		return
@@ -237,7 +253,11 @@ func (s *Server) handleContractTimeline(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleContractInvoices(w http.ResponseWriter, r *http.Request) {
-	page, err := s.cfg.Invoices.ListByContract(r.Context(), shared.ContractID(r.PathValue("id")), pageRequest(r))
+	pageReq, ok := pageRequest(w, r)
+	if !ok {
+		return
+	}
+	page, err := s.cfg.Invoices.ListByContract(r.Context(), shared.ContractID(r.PathValue("id")), pageReq)
 	if err != nil {
 		s.writeReaderError(w, r, err)
 		return
@@ -258,12 +278,16 @@ func (s *Server) handleInvoicesByStatus(w http.ResponseWriter, r *http.Request) 
 			"unknown invoice status: "+status)
 		return
 	}
+	pageReq, ok := pageRequest(w, r)
+	if !ok {
+		return
+	}
 	var page port.Page[port.InvoiceSummary]
 	var err error
 	if status == statusOverdue {
-		page, err = s.cfg.Invoices.ListOverdue(r.Context(), pageRequest(r))
+		page, err = s.cfg.Invoices.ListOverdue(r.Context(), pageReq)
 	} else {
-		page, err = s.cfg.Invoices.ListByStatus(r.Context(), invoice.InvoiceStatus(status), pageRequest(r))
+		page, err = s.cfg.Invoices.ListByStatus(r.Context(), invoice.InvoiceStatus(status), pageReq)
 	}
 	if err != nil {
 		s.writeReaderError(w, r, err)
@@ -338,14 +362,23 @@ func (s *Server) timeParam(w http.ResponseWriter, r *http.Request, name string, 
 	return t, true
 }
 
-func pageRequest(r *http.Request) port.PageRequest {
+// pageRequest parses the cursor/limit query parameters. An absent limit falls
+// back to the reader's default page size; a non-integer limit (e.g. ?limit=abc)
+// is rejected with 400 rather than silently ignored — matching the ?status=
+// strictness so a typo'd parameter surfaces instead of quietly returning the
+// default page. On a malformed value it writes the error and returns ok=false.
+func pageRequest(w http.ResponseWriter, r *http.Request) (port.PageRequest, bool) {
 	req := port.PageRequest{Cursor: r.URL.Query().Get("cursor")}
 	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil {
-			req.Limit = n
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_limit",
+				"limit must be an integer")
+			return port.PageRequest{}, false
 		}
+		req.Limit = n
 	}
-	return req
+	return req, true
 }
 
 func (s *Server) writeReaderError(w http.ResponseWriter, r *http.Request, err error) {
