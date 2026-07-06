@@ -56,3 +56,60 @@ func TestSecurityHeadersOnErrorResponse(t *testing.T) {
 		t.Error("X-Frame-Options missing on error response")
 	}
 }
+
+// TestReferrerPolicySet confirms every response carries Referrer-Policy:
+// no-referrer so console URLs (which embed account/invoice IDs) never leak via
+// the Referer header (issue #9). It applies regardless of path.
+func TestReferrerPolicySet(t *testing.T) {
+	h := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, path := range []string{"/", "/api/v1/accounts/acc-1", "/assets/app.js"} {
+		rec := do(h, path)
+		if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+			t.Errorf("Referrer-Policy for %q = %q, want %q", path, got, "no-referrer")
+		}
+	}
+}
+
+// TestCacheControlNoStoreOnAPI confirms API responses (paths under /api/v1/)
+// carry Cache-Control: no-store so customer billing JSON is not retained by
+// intermediary caches or a shared workstation's disk cache (issue #9). The
+// header must be present even on API error responses.
+func TestCacheControlNoStoreOnAPI(t *testing.T) {
+	ok := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, path := range []string{"/api/v1/accounts/acc-1", "/api/v1/invoices/inv-1"} {
+		rec := do(ok, path)
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control for %q = %q, want %q", path, got, "no-store")
+		}
+	}
+
+	fail := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "nope", http.StatusUnauthorized)
+	}))
+	rec := do(fail, "/api/v1/accounts/acc-1")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control on API error response = %q, want %q", got, "no-store")
+	}
+}
+
+// TestCacheControlNotSetOnUIAssets confirms the middleware leaves UI asset
+// responses cacheable — no-store is scoped to the API. The dependency-free SPA's
+// static files may legitimately be cached by the browser.
+func TestCacheControlNotSetOnUIAssets(t *testing.T) {
+	h := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, path := range []string{"/", "/assets/app.js", "/index.html"} {
+		rec := do(h, path)
+		if got := rec.Header().Get("Cache-Control"); got != "" {
+			t.Errorf("Cache-Control for %q = %q, want unset", path, got)
+		}
+	}
+}

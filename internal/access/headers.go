@@ -1,6 +1,13 @@
 package access
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
+
+// apiPathPrefix is the mount point for the JSON API (see console.New). Responses
+// under it carry customer billing data and must never be cached.
+const apiPathPrefix = "/api/v1/"
 
 // contentSecurityPolicy is the console's Content-Security-Policy.
 //
@@ -32,6 +39,16 @@ const contentSecurityPolicy = "default-src 'self'; " +
 //   - X-Content-Type-Options: nosniff — no MIME sniffing
 //   - X-Frame-Options: DENY — clickjacking defense for legacy browsers that
 //     predate CSP frame-ancestors
+//   - Referrer-Policy: no-referrer — never leak console URLs (which embed
+//     account/invoice IDs) via the Referer header. Applied to every response;
+//     it costs nothing and there is no case where the console should emit a
+//     referrer.
+//   - Cache-Control: no-store — only for API responses (paths under
+//     apiPathPrefix). Their JSON carries customer billing data, so it must not
+//     be retained by intermediary proxies or a browser's disk cache on a shared
+//     operator workstation (issue #9). UI assets under "/" are deliberately left
+//     untouched: they are the dependency-free SPA's immutable static files and
+//     may legitimately be cached by the browser.
 //
 // Headers are written before next runs so they are present regardless of the
 // status code the wrapped handler produces.
@@ -41,6 +58,10 @@ func SecurityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		if strings.HasPrefix(r.URL.Path, apiPathPrefix) {
+			h.Set("Cache-Control", "no-store")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
